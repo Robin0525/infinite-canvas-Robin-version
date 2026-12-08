@@ -1,4 +1,5 @@
 import axios from "axios";
+import { generationErrorMessage } from "./generation-errors";
 import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
@@ -24,7 +25,7 @@ type SeedanceTask = {
 };
 type ApiEnvelope<T> = T | { code?: number | string; data?: T | null; msg?: string; message?: string; error?: { message?: string } };
 type RequestOptions = { signal?: AbortSignal };
-const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, options);
+const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, { ...options, lng: "zh-CN" });
 
 export type VideoGenerationResult = { blob?: Blob; url?: string; mimeType?: string };
 export type VideoGenerationTask = { id: string; provider: "openai" | "seedance" | "plugin"; model: string };
@@ -367,21 +368,7 @@ function readApiErrorMessage(value: unknown): string {
 }
 
 function readAxiosError(error: unknown, fallback: string) {
-    if (axios.isCancel(error)) return apiText("requestCanceled");
-    if (axios.isAxiosError<{ error?: { message?: string }; msg?: string; message?: string; code?: number | string }>(error)) {
-        if (error.response?.status === 524) return i18n.t("apiGatewayTimeout524");
-        const responseData = error.response?.data;
-        return readApiErrorMessage(responseData) || statusMessage(error.response?.status, fallback);
-    }
-    if (error instanceof DOMException && error.name === "AbortError") return apiText("requestCanceled");
-    return error instanceof Error ? readApiErrorMessage(error.message) || error.message : fallback;
-}
-
-function statusMessage(status: number | undefined, fallback: string) {
-    if (status === 401 || status === 403) return apiText("authenticationFailed");
-    if (status === 429) return apiText("rateLimited");
-    if (status === 524) return i18n.t("apiGatewayTimeout524");
-    return status ? `${fallback}（${status}）` : fallback;
+    return generationErrorMessage(error || new Error(fallback), { kind: "视频" });
 }
 
 async function assertVideoBlob(blob: Blob) {

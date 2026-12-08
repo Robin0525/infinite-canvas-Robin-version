@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { readLocalStorageUsage, type LocalStorageUsage } from "@/services/local-storage-usage";
+import { GenerationErrorLogPanel } from "@/components/layout/generation-error-log-panel";
 
 const storeLabelKeys: Record<string, string> = {
     app_state: "appState",
@@ -43,6 +44,7 @@ export function ConfigLocalStorage({ active }: { active: boolean }) {
 
     return (
         <div className="space-y-3">
+            <GenerationErrorLogPanel />
             <section className="rounded-lg border border-stone-200 p-4 dark:border-stone-800">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -114,6 +116,7 @@ function StorageMetric({ icon, label, value, hint }: { icon: ReactNode; label: s
 }
 
 function storeLabel(name: string, t: TFunction) {
+    if (name === "generation_error_logs") return "生成错误诊断日志";
     const key = storeLabelKeys[name];
     return key ? t(`config.localStorage.stores.${key}`) : name;
 }

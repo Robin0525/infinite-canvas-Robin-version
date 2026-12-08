@@ -15,7 +15,8 @@ import type { CanvasExportFile } from "@/types/canvas-export";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
-import { folderPath } from "@/lib/canvas/canvas-folders";
+import { closeCanvasExportProgress, showCanvasExportProgress } from "@/components/canvas/canvas-export-progress";
+import { folderDescendantIds, folderPath } from "@/lib/canvas/canvas-folders";
 
 export default function CanvasPage() {
     const { message } = App.useApp();
@@ -33,6 +34,8 @@ export default function CanvasPage() {
     const createFolder = useCanvasStore((state) => state.createFolder);
     const moveProjects = useCanvasStore((state) => state.moveProjects);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
+    const selectedFolderIds = useCanvasUiStore((state) => state.selectedFolderIds);
+    const selectLibraryItems = useCanvasUiStore((state) => state.selectLibraryItems);
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const clearSelectedIds = useCanvasUiStore((state) => state.clearSelectedProjectIds);
     const [createFolderOpen, setCreateFolderOpen] = useState(false);
@@ -86,18 +89,21 @@ export default function CanvasPage() {
     };
 
     const exportSelectedProjects = async () => {
-        const targets = projects.filter((project) => selectedIds.includes(project.id));
-        if (!targets.length || exporting) return;
+        const folderIds = new Set(selectedFolderIds.flatMap((id) => [...folderDescendantIds(id, folders)]));
+        const targets = projects.filter((project) => selectedIds.includes(project.id) || (project.folderId && folderIds.has(project.folderId)));
+        if (!targets.length) return void message.info(t("canvas.folder.exportEmpty"));
+        if (exporting) return;
         setExporting(true);
-        const hide = message.loading(t("canvas.libraryExporting"), 0);
+        showCanvasExportProgress({ stage: "media", completed: 0, total: 0, percent: 0 });
         try {
-            const saved = await exportCanvasProjects(targets, `${t("canvas.title")}-${targets.length}`);
+            const fileName = selectedFolderIds.length === 1 && !selectedIds.length ? folders.find((folder) => folder.id === selectedFolderIds[0])?.title : undefined;
+            const saved = await exportCanvasProjects(targets, fileName, showCanvasExportProgress);
             if (saved) message.success(t("canvas.libraryExported", { count: targets.length }));
         } catch (error) {
             console.error(error);
             message.error(t("canvas.libraryExportFailed"));
         } finally {
-            hide();
+            closeCanvasExportProgress();
             setExporting(false);
         }
     };
@@ -137,13 +143,15 @@ export default function CanvasPage() {
                         />
                     </div>
                     <div className="flex items-center gap-2">
-                        {selectedIds.length ? (
+                        {selectedIds.length || selectedFolderIds.length ? (
                             <>
+                                <Button onClick={() => selectLibraryItems(currentProjects.map((project) => project.id), currentFolders.map((folder) => folder.id))}>{t("canvas.librarySelectAll")}</Button>
+                                <Button onClick={clearSelectedIds}>{t("canvas.libraryClearSelection")}</Button>
                                 <Button disabled={!hydrated || exporting} loading={exporting} icon={<Download className="size-4" />} onClick={() => void exportSelectedProjects()}>
                                     {t("canvas.exportSelected")}
                                 </Button>
                                 <Button
-                                    disabled={!hydrated}
+                                    disabled={!hydrated || !selectedIds.length}
                                     icon={<FolderInput className="size-4" />}
                                     onClick={() => {
                                         setMoveFolderId(currentFolderId);
@@ -152,15 +160,10 @@ export default function CanvasPage() {
                                 >
                                     {t("canvas.project.move")}
                                 </Button>
-                                <Button disabled={!hydrated} onClick={() => setDeleteIds(selectedIds)}>
+                                <Button disabled={!hydrated || !selectedIds.length} onClick={() => setDeleteIds(selectedIds)}>
                                     {t("canvas.deleteSelected")}
                                 </Button>
                             </>
-                        ) : null}
-                        {currentProjects.length ? (
-                            <Button disabled={!hydrated} onClick={() => setDeleteIds(currentProjects.map((project) => project.id))}>
-                                {t("canvas.deleteAll")}
-                            </Button>
                         ) : null}
                         <Button disabled={!hydrated} icon={<FolderPlus className="size-4" />} onClick={() => setCreateFolderOpen(true)}>
                             {t("canvas.folder.create")}

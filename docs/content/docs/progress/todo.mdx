@@ -5,5 +5,7 @@ description: Planned follow-up work
 
 # TODO
 
+- Large-canvas performance: generation dependency reuse, graph indexes, connection culling and drag-time save/history/snapshot coalescing are implemented and await representative desktop profiling. Record node/edge/media counts, drag/pan frame-interval P95, >50ms long tasks and memory before deciding whether per-canvas storage or media rendering needs further changes. No real-world speedup claim is available.
+
 - Replace the Claude Code CLI adapter with a Claude Agent SDK adapter and improve the tool queue, following the [Local Agent Integration Plan](/docs/progress/local-agent-integration-plan).
 - Add Skill installation from web search, Skill resource-file management, and controlled local-memory persistence.

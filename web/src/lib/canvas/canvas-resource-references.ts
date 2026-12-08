@@ -6,6 +6,7 @@ import { getDataUrlByteSize, readImageMeta } from "@/lib/image-utils";
 import { imageToDataUrl } from "@/services/image-storage";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import { getElementGroupMembers } from "./canvas-element-groups";
+import { indexCanvasConnections, indexCanvasNodes } from "./canvas-graph-index";
 
 export type CanvasResourceKind = "image" | "video" | "audio" | "text";
 
@@ -58,7 +59,7 @@ export function getMentionResourceNodes(nodeId: string, nodes: CanvasNodeData[],
     if (configInputs.length) return configInputs;
     const ownInputs = getContextResourceNodes(nodeId, nodes, connections);
     if (ownInputs.length) return ownInputs;
-    const node = nodes.find((item) => item.id === nodeId);
+    const node = indexCanvasNodes(nodes).get(nodeId);
     return node && isResourceNode(node) ? [node] : [];
 }
 
@@ -71,14 +72,15 @@ export function getGenerationResourceNodes(nodeId: string, nodes: CanvasNodeData
 }
 
 function getContextResourceNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    return connections
-        .filter((connection) => connection.toNodeId === nodeId)
-        .map((connection) => nodes.find((node) => node.id === connection.fromNodeId))
+    const byId = indexCanvasNodes(nodes);
+    return (indexCanvasConnections(connections).incoming.get(nodeId) || [])
+        .map((connection) => byId.get(connection.fromNodeId))
         .filter((node): node is CanvasNodeData => Boolean(node && (isResourceNode(node) || node.type === CanvasNodeType.Group)));
 }
 
 function getConnectedConfigResourceNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    const configConnection = connections.find((connection) => connection.fromNodeId === nodeId && nodes.find((node) => node.id === connection.toNodeId)?.type === CanvasNodeType.Config);
+    const byId = indexCanvasNodes(nodes);
+    const configConnection = indexCanvasConnections(connections).outgoing.get(nodeId)?.find((connection) => byId.get(connection.toNodeId)?.type === CanvasNodeType.Config);
     if (!configConnection) return [];
     return getContextResourceNodes(configConnection.toNodeId, nodes, connections).filter((node) => node.id !== nodeId);
 }

@@ -5,13 +5,16 @@ use rand::{distributions::Alphanumeric, Rng};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
+    path::PathBuf,
     process::Command,
+    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
-use tauri::Manager;
+use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
@@ -31,6 +34,49 @@ fn save_download(app: tauri::AppHandle, filename: String, bytes: Vec<u8>) -> Res
     )
     .map_err(|error| error.to_string())?;
     Ok(true)
+}
+
+#[derive(Default)]
+struct ExportDownloadSessions(Mutex<HashMap<String, (PathBuf, PathBuf)>>);
+
+#[tauri::command]
+fn begin_export_download(
+    app: tauri::AppHandle,
+    sessions: State<ExportDownloadSessions>,
+    filename: String,
+) -> Result<Option<String>, String> {
+    let Some(target) = app.dialog().file().set_file_name(&filename).blocking_save_file() else {
+        return Ok(None);
+    };
+    let target = target.as_path().ok_or("The selected path is not a local file")?.to_path_buf();
+    let id: String = rand::thread_rng().sample_iter(&Alphanumeric).take(32).map(char::from).collect();
+    let temp = std::env::temp_dir().join(format!("infinite-canvas-export-{id}.tmp"));
+    std::fs::File::create(&temp).map_err(|error| error.to_string())?;
+    sessions.0.lock().map_err(|error| error.to_string())?.insert(id.clone(), (temp, target));
+    Ok(Some(id))
+}
+
+#[tauri::command]
+fn append_export_download(sessions: State<ExportDownloadSessions>, id: String, chunk: String) -> Result<(), String> {
+    let path = sessions.0.lock().map_err(|error| error.to_string())?.get(&id).map(|paths| paths.0.clone()).ok_or("Export session not found")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(chunk).map_err(|error| error.to_string())?;
+    std::fs::OpenOptions::new().append(true).open(path).and_then(|mut file| file.write_all(&bytes)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn finish_export_download(sessions: State<ExportDownloadSessions>, id: String) -> Result<(), String> {
+    let (temp, target) = sessions.0.lock().map_err(|error| error.to_string())?.remove(&id).ok_or("Export session not found")?;
+    let result = std::fs::copy(&temp, target).map(|_| ()).map_err(|error| error.to_string());
+    let _ = std::fs::remove_file(temp);
+    result
+}
+
+#[tauri::command]
+fn cancel_export_download(sessions: State<ExportDownloadSessions>, id: String) -> Result<(), String> {
+    if let Some((temp, _)) = sessions.0.lock().map_err(|error| error.to_string())?.remove(&id) {
+        let _ = std::fs::remove_file(temp);
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -264,10 +310,15 @@ fn open_browser(url: &str) -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
+        .manage(ExportDownloadSessions::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
             save_download,
+            begin_export_download,
+            append_export_download,
+            finish_export_download,
+            cancel_export_download,
             google_oauth_authorize,
             google_oauth_refresh,
             open_system_browser,

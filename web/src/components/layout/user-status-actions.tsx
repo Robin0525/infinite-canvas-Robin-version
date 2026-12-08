@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 import { Tooltip } from "antd";
-import { BookOpen, Keyboard, Puzzle, Settings2 } from "lucide-react";
+import { BookOpen, Keyboard, Puzzle, Settings2, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { CanvasRecycleBin } from "@/components/canvas/canvas-recycle-bin";
 import { useTranslation } from "react-i18next";
 
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
@@ -21,6 +23,7 @@ type UserStatusActionsProps = {
 };
 
 export function UserStatusActions({ showConfig = true, variant = "default", onOpenShortcuts, onOpenPlugins }: UserStatusActionsProps) {
+    const [recycleBinOpen, setRecycleBinOpen] = useState(false);
     const { i18n, t } = useTranslation();
     const theme = useThemeStore((state) => state.theme);
     const setTheme = useThemeStore((state) => state.setTheme);
@@ -54,6 +57,10 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                     <Settings2 className="size-4" />
                 </button>
             ) : null}
+            <button type="button" className={naturalIconClass} style={iconStyle} onClick={() => setRecycleBinOpen(true)} aria-label="回收站" title="回收站">
+                <Trash2 className="size-4" />
+            </button>
+            <CanvasRecycleBin open={recycleBinOpen} onClose={() => setRecycleBinOpen(false)} />
             <Tooltip title={languageLabel} mouseEnterDelay={0.2}>
                 <button type="button" className={`${naturalIconClass} text-[11px] font-semibold tracking-tight`} style={iconStyle} onClick={() => void changeAppLocale(nextLocale)} aria-label={languageLabel}>
                     {locale === "zh-CN" ? "中" : "EN"}

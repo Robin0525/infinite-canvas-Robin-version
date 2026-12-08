@@ -1,4 +1,5 @@
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
+import { indexCanvasConnections, indexCanvasNodes } from "./canvas-graph-index";
 
 export type CanvasElementGroup = {
     group: CanvasNodeData;
@@ -6,21 +7,31 @@ export type CanvasElementGroup = {
 };
 
 export const ELEMENT_GROUP_REORDER_MIME = "application/x-infinite-canvas-element-group-reorder";
+const memberCache = new WeakMap<CanvasNodeData[], Map<string, CanvasNodeData[]>>();
 
 export function getElementGroupMembers(groupId: string, nodes: CanvasNodeData[]) {
-    const group = nodes.find((node) => node.id === groupId && node.type === CanvasNodeType.Group);
-    if (!group) return [];
+    let cache = memberCache.get(nodes);
+    if (!cache) {
+        cache = new Map();
+        memberCache.set(nodes, cache);
+    }
+    const cached = cache.get(groupId);
+    if (cached) return cached;
+    const group = indexCanvasNodes(nodes).get(groupId);
+    if (group?.type !== CanvasNodeType.Group) return [];
     const members = nodes.filter((node) => node.metadata?.groupId === groupId && isElementGroupResource(node));
     const byId = new Map(members.map((node) => [node.id, node]));
     const ordered = (group.metadata?.elementOrderIds || []).map((id) => byId.get(id)).filter((node): node is CanvasNodeData => Boolean(node));
     const included = new Set(ordered.map((node) => node.id));
-    return [...ordered, ...members.filter((node) => !included.has(node.id))];
+    const result = [...ordered, ...members.filter((node) => !included.has(node.id))];
+    cache.set(groupId, result);
+    return result;
 }
 
 export function getConnectedElementGroups(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): CanvasElementGroup[] {
-    return connections
-        .filter((connection) => connection.toNodeId === nodeId)
-        .map((connection) => nodes.find((node) => node.id === connection.fromNodeId))
+    const byId = indexCanvasNodes(nodes);
+    return (indexCanvasConnections(connections).incoming.get(nodeId) || [])
+        .map((connection) => byId.get(connection.fromNodeId))
         .filter((node): node is CanvasNodeData => node?.type === CanvasNodeType.Group)
         .map((group) => ({ group, members: getElementGroupMembers(group.id, nodes) }));
 }

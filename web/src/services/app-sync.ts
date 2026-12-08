@@ -91,7 +91,11 @@ export async function syncAppDataToWebdav(config: WebdavSyncConfig, onProgress?:
             label: "画布",
             emptyData: { projects: [], folders: [] },
             localData: async () => ({ projects: useCanvasStore.getState().projects, folders: useCanvasStore.getState().folders }),
-            mergeData: (local, remote) => ({ projects: mergeById(local.projects, remote.projects, "updatedAt"), folders: mergeById(local.folders, remote.folders || [], "updatedAt") }),
+            mergeData: (local, remote) => {
+                const { recycleBin, purgedProjectIds } = useCanvasStore.getState();
+                const deleted = new Set([...purgedProjectIds, ...recycleBin.map((project) => project.id)]);
+                return { projects: mergeById(local.projects, remote.projects, "updatedAt").filter((project) => !deleted.has(project.id)), folders: mergeById(local.folders, remote.folders || [], "updatedAt") };
+            },
             applyData: async (data) => {
                 useCanvasStore.getState().replaceProjects(data.projects);
                 useCanvasStore.getState().replaceFolders(data.folders || []);

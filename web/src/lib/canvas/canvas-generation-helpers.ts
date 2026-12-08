@@ -129,7 +129,7 @@ export function resetInterruptedGeneration(nodes: CanvasNodeData[]) {
 }
 
 export function isGenerationCanceled(error: unknown) {
-    return error instanceof Error && (error.message === i18n.t("common.requestCanceled") || error.name === "AbortError");
+    return error instanceof Error && ([i18n.t("common.requestCanceled"), "生成请求已取消"].includes(error.message) || error.name === "AbortError" || error.name === "CanceledError");
 }
 
 export function findRetrySourceNode(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {

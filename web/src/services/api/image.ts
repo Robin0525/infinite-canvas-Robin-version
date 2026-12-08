@@ -1,4 +1,5 @@
 import axios from "axios";
+import { generationErrorMessage } from "./generation-errors";
 
 import i18n from "@/i18n";
 import { buildApiUrl, resolveModelRequestConfig, resolveModelScript, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
@@ -9,7 +10,7 @@ import { buildImageReferencePromptText } from "@/lib/image-reference-prompt";
 import { imageToDataUrl } from "@/services/image-storage";
 import type { ReferenceImage } from "@/types/image";
 
-const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, options);
+const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, { ...options, lng: "zh-CN" });
 
 export type AiTextMessage = {
     role: "system" | "user" | "assistant";
@@ -273,31 +274,7 @@ function readApiErrorMessage(value: unknown): string {
 }
 
 function readAxiosError(error: unknown, fallback: string) {
-    if (axios.isCancel(error)) return apiText("requestCanceled");
-    if (axios.isAxiosError(error)) {
-        if (error.response?.status === 524) return i18n.t("apiGatewayTimeout524");
-        const responseData = error.response?.data;
-        // Prefer the API error from the response body.
-        const apiMsg = readApiErrorMessage(responseData);
-        if (apiMsg) return apiMsg;
-        // Infer the error from the HTTP status when the response body has no usable message.
-        const statusMsg = readStatusError(error.response?.status, fallback);
-        if (statusMsg) return statusMsg;
-        // Fall back to Axios's own error message.
-        return error.message || fallback;
-    }
-    if (error instanceof DOMException && error.name === "AbortError") return apiText("requestCanceled");
-    return error instanceof Error ? readApiErrorMessage(error.message) || error.message : fallback;
-}
-
-function readStatusError(status: number | undefined, fallback: string) {
-    if (status === 401 || status === 403) return apiText("authenticationFailed");
-    if (status === 429) return apiText("rateLimited");
-    if (status === 404) return apiText("notFound");
-    if (status === 502) return apiText("badGateway");
-    if (status === 503) return apiText("serviceBusy");
-    if (status === 524) return i18n.t("apiGatewayTimeout524");
-    return status ? apiText("httpFailed", { status }) : fallback;
+    return generationErrorMessage(error || new Error(fallback), { kind: "图片/文本" });
 }
 
 function withSystemPrompt(config: AiConfig, prompt: string) {
@@ -414,12 +391,10 @@ function validateGeminiPayload(payload: GeminiPayload) {
 
 async function readFetchError(response: Response, fallback: string) {
     const text = await response.text();
-    if (!text) return readStatusError(response.status, fallback);
-    try {
-        return responseErrorMessage(JSON.parse(text)) || readStatusError(response.status, fallback);
-    } catch {
-        return text.slice(0, 300) || readStatusError(response.status, fallback);
-    }
+    return generationErrorMessage(new Error(text || fallback), {
+        kind: "图片/文本", status: response.status, endpoint: response.url,
+        requestId: response.headers.get("x-request-id") || response.headers.get("request-id") || response.headers.get("cf-ray") || undefined,
+    });
 }
 
 function consumeResponseStreamBlock(block: string, state: ResponseStreamState, onDelta?: (text: string) => void) {

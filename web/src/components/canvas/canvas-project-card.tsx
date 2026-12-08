@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
+import { closeCanvasExportProgress, showCanvasExportProgress } from "@/components/canvas/canvas-export-progress";
 import { CanvasFolderSelect } from "@/components/canvas/canvas-folder-select";
 
 export function CanvasProjectCard({ project }: { project: CanvasProject }) {
@@ -41,15 +42,15 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     const exportProject = async () => {
         if (exporting) return;
         setExporting(true);
-        const hide = message.loading(t("canvas.libraryExporting"), 0);
+        showCanvasExportProgress({ stage: "media", completed: 0, total: 0, percent: 0 });
         try {
-            const saved = await exportCanvasProjects([project], project.title || t("canvas.title"));
+            const saved = await exportCanvasProjects([project], project.title || t("canvas.title"), showCanvasExportProgress);
             if (saved) message.success(t("canvas.libraryExported", { count: 1 }));
         } catch (error) {
             console.error(error);
             message.error(t("canvas.libraryExportFailed"));
         } finally {
-            hide();
+            closeCanvasExportProgress();
             setExporting(false);
         }
     };

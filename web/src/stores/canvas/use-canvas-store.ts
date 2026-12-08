@@ -30,10 +30,16 @@ export type CanvasFolder = {
     updatedAt: string;
 };
 
+export type RecycledCanvasProject = CanvasProject & { deletedAt: string; originalPath: string };
+
 type CanvasStore = {
     hydrated: boolean;
     projects: CanvasProject[];
     folders: CanvasFolder[];
+    recycleBin: RecycledCanvasProject[];
+    purgedProjectIds: string[];
+    restoreProject: (id: string, folderId?: string) => void;
+    purgeProjects: (ids: string[]) => void;
     createProject: (title?: string, folderId?: string) => string;
     importProject: (project: Partial<CanvasProject>, folderId?: string) => string;
     duplicateProject: (id: string, title: string, folderId?: string) => string | null;
@@ -53,7 +59,7 @@ type CanvasStore = {
 
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
 const CANVAS_STORE_KEY = "infinite-canvas:canvas_store";
-type PersistedCanvasState = Pick<CanvasStore, "projects" | "folders">;
+type PersistedCanvasState = Pick<CanvasStore, "projects" | "folders" | "recycleBin" | "purgedProjectIds">;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let queuedPersistState: PersistedCanvasState | null = null;
 
@@ -67,7 +73,7 @@ const canvasStorage: PersistStorage<CanvasStore> = {
     },
     setItem: (name, value) => {
         const nextState = value.state as PersistedCanvasState;
-        if (queuedPersistState && queuedPersistState.projects === nextState.projects && queuedPersistState.folders === nextState.folders) return;
+        if (queuedPersistState && queuedPersistState.projects === nextState.projects && queuedPersistState.folders === nextState.folders && queuedPersistState.recycleBin === nextState.recycleBin && queuedPersistState.purgedProjectIds === nextState.purgedProjectIds) return;
         queuedPersistState = nextState;
         if (saveTimer) clearTimeout(saveTimer);
         saveTimer = setTimeout(() => {
@@ -84,6 +90,18 @@ export const useCanvasStore = create<CanvasStore>()(
             hydrated: false,
             projects: [],
             folders: [],
+            recycleBin: [],
+            purgedProjectIds: [],
+            restoreProject: (id, folderId) => set((state) => {
+                const source = state.recycleBin.find((project) => project.id === id);
+                if (!source || (folderId && !state.folders.some((folder) => folder.id === folderId))) return state;
+                const { deletedAt: _deletedAt, originalPath: _originalPath, ...project } = source;
+                return { projects: [{ ...project, folderId, updatedAt: new Date().toISOString() }, ...state.projects.filter((item) => item.id !== id)], recycleBin: state.recycleBin.filter((item) => item.id !== id) };
+            }),
+            purgeProjects: (ids) => set((state) => ({
+                purgedProjectIds: [...new Set([...state.purgedProjectIds, ...state.recycleBin.filter((project) => ids.includes(project.id)).map((project) => project.id)])],
+                recycleBin: state.recycleBin.filter((project) => !ids.includes(project.id)),
+            })),
             createProject: (title = i18n.t("canvas.project.untitled"), folderId) => {
                 const now = new Date().toISOString();
                 const id = nanoid();
@@ -152,9 +170,9 @@ export const useCanvasStore = create<CanvasStore>()(
             deleteProjects: (ids) =>
                 set((state) => {
                     const projects = state.projects.filter((project) => !ids.includes(project.id));
-                    return { projects };
+                    return { projects, recycleBin: [...recycleProjects(state.projects.filter((project) => ids.includes(project.id)), state.folders), ...state.recycleBin] };
                 }),
-            replaceProjects: (projects) => set({ projects }),
+            replaceProjects: (projects) => set((state) => ({ projects: projects.filter((project) => !state.purgedProjectIds.includes(project.id) && !state.recycleBin.some((item) => item.id === project.id)) })),
             replaceFolders: (folders) => set({ folders }),
             createFolder: (title, parentId) => {
                 const id = nanoid();
@@ -202,12 +220,15 @@ export const useCanvasStore = create<CanvasStore>()(
                     return {
                         folders: state.folders.filter((folder) => !deleted.has(folder.id)),
                         projects: state.projects.filter((project) => !project.folderId || !deleted.has(project.folderId)),
+                        recycleBin: [...recycleProjects(state.projects.filter((project) => project.folderId && deleted.has(project.folderId)), state.folders), ...state.recycleBin],
                     };
                 }),
             updateProject: (id, patch) =>
-                set((state) => ({
-                    projects: state.projects.map((project) => (project.id === id ? { ...project, ...patch, updatedAt: new Date().toISOString() } : project)),
-                })),
+                set((state) => {
+                    const current = state.projects.find((project) => project.id === id);
+                    if (!current || Object.entries(patch).every(([key, value]) => current[key as keyof CanvasProject] === value)) return state;
+                    return { projects: state.projects.map((project) => (project.id === id ? { ...project, ...patch, updatedAt: new Date().toISOString() } : project)) };
+                }),
         }),
         {
             name: CANVAS_STORE_KEY,
@@ -216,6 +237,8 @@ export const useCanvasStore = create<CanvasStore>()(
                 ({
                     projects: state.projects,
                     folders: state.folders,
+                    recycleBin: state.recycleBin,
+                    purgedProjectIds: state.purgedProjectIds,
                 }) as StorageValue<CanvasStore>["state"],
             onRehydrateStorage: () => () => {
                 useCanvasStore.setState({ hydrated: true });
@@ -223,6 +246,22 @@ export const useCanvasStore = create<CanvasStore>()(
         },
     ),
 );
+
+function recycleProjects(projects: CanvasProject[], folders: CanvasFolder[]): RecycledCanvasProject[] {
+    const deletedAt = new Date().toISOString();
+    return projects.map((project) => {
+        const path: string[] = [];
+        const visited = new Set<string>();
+        let folder = folders.find((item) => item.id === project.folderId);
+        while (folder && !visited.has(folder.id)) {
+            visited.add(folder.id);
+            path.unshift(folder.title);
+            const parentId = folder.parentId;
+            folder = folders.find((item) => item.id === parentId);
+        }
+        return { ...project, deletedAt, originalPath: path.join(" / ") || "全部画布" };
+    });
+}
 
 function collectFolderIds(ids: string[], folders: CanvasFolder[]) {
     const result = new Set(ids);

@@ -5,6 +5,21 @@ description: Implemented changes that still need manual verification
 
 # Pending Tests
 
+## v0.15.5
+
+- Canvas performance: moving nodes reuses generation/reference dependencies; history, project persistence and Agent snapshots resume after dragging. Check final positions after group drops, undo and reload, and immediate reference updates after content/order/connection changes.
+- Connection culling: retain curves crossing the viewport and selected/highlighted edges; omit fully offscreen edges and keep collapsed batch children hidden.
+- Folder export: selected folders include descendants; direct selections are deduplicated. ZIP directories use workflow titles with collision suffixes; test root and standalone workflow imports with media and connections intact.
+- Save and selection: the single-workflow save dialog defaults to its title; cancel does not report success. Select all applies to current-directory cards, clear selection resets both kinds, and Delete all is removed.
+- Performance limits: four code optimizations are implemented; representative workflow frame-interval P95, long tasks and memory comparisons remain to be collected. No real-world speedup percentage is claimed.
+
+- Canvas menu: Home and Documentation are removed; Delete current canvas is last and requires confirmation. Cancel must leave data untouched.
+- Local recycle bin beside Settings: individual, bulk and folder-subtree deletions preserve workflows and media across reload; restore must choose a destination folder, defaulting to root if the original folder no longer exists. Folder objects themselves are not recycled. Permanent deletion requires confirmation, leaves backups untouched and must not be resurrected by WebDAV merge on this device.
+- Chinese generation errors and diagnostics: verify English upstream failures, HTTP 401/403/429/502/503/524, safety errors, video polling, plugin and media-save failures. Settings → Local storage should show/export matching log IDs, original details, model, canvas/node IDs and upstream request ID when available. Cancellation is not a failed generation; existing batch retry behavior must remain intact.
+- Diagnostic retention: local-only latest 500 records within 30 days, pruned on read/write; common secrets and URL query strings are redacted. No request body or media is intentionally logged, but upstream messages may echo business content; review exports before sharing. Old failures cannot be backfilled. Unavailable local storage may prevent recording.
+- Large folder export: verify the ZIP opens, root and per-workflow indexes import, and image/video media remain intact. Confirm progress shows media reading, ZIP generation and file writing with processed size; retest the real “腰封礼品盒” folder. Only a 1 MiB streaming ZIP smoke test has passed so far; real-folder success rate and duration remain unmeasured.
+- The user requested a v0.15.5 Windows test installer. No GitHub push or Release publication is authorized. Automated verification is recorded below; native Save As, upgrade installation and representative large canvases still need desktop acceptance.
+
 The current release needs manual verification in these areas:
 
 - Canvas folders: create, rename, copy, move, and recursively delete nested folders. Folder copies include their subtree and canvases, cycles are prevented, and canvas Move to / Copy to preserve the selected destination while Copy to defaults to the source folder.

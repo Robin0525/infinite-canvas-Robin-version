@@ -7,6 +7,7 @@ import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import { getGenerationResourceNodes } from "@/lib/canvas/canvas-resource-references";
 import { cartesianGroupMembers, getBatchElementGroups, getConnectedElementGroups, getElementGroupMembers } from "@/lib/canvas/canvas-element-groups";
+import { indexCanvasNodes } from "@/lib/canvas/canvas-graph-index";
 
 export type NodeGenerationContext = {
     prompt: string;
@@ -129,7 +130,7 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: s
 }
 
 export function buildNodeGenerationInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
-    const source = nodes.find((node) => node.id === nodeId);
+    const source = indexCanvasNodes(nodes).get(nodeId);
     if (source?.type === CanvasNodeType.Group) return getElementGroupMembers(source.id, nodes).flatMap((node) => generationInputFromNode(node, source));
     return getGenerationResourceNodes(nodeId, nodes, connections).flatMap((node): NodeGenerationInput[] =>
         node.type === CanvasNodeType.Group ? getElementGroupMembers(node.id, nodes).flatMap((member) => generationInputFromNode(member, node)) : generationInputFromNode(node),
@@ -137,7 +138,7 @@ export function buildNodeGenerationInputs(nodeId: string, nodes: CanvasNodeData[
 }
 
 export function buildNodeGenerationGroups(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationGroup[] {
-    const source = nodes.find((node) => node.id === nodeId);
+    const source = indexCanvasNodes(nodes).get(nodeId);
     const groups = source?.type === CanvasNodeType.Group ? [{ group: source, members: getElementGroupMembers(source.id, nodes) }] : getConnectedElementGroups(nodeId, nodes, connections);
     return groups.map(({ group, members }) => ({ id: group.id, title: group.title, inputs: members.flatMap((member) => generationInputFromNode(member, group)) }));
 }
