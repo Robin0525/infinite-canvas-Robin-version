@@ -1,6 +1,6 @@
 {
     "name": "infinite-canvas",
-    "version": "0.15.6",
+    "version": "0.15.7",
     "private": true,
     "type": "module",
     "scripts": {
@@ -8,6 +8,7 @@
         "build": "vite build",
         "desktop:dev": "tauri dev",
         "desktop:build": "tauri build",
+        "desktop:build:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop-release.ps1",
         "typecheck": "tsc --noEmit",
         "start": "vite preview --host 0.0.0.0 --port 3000",
         "format": "prettier --write .",
