@@ -27,7 +27,7 @@
 
 ## Windows 快速开始
 
-1. 从 [GitHub Releases](https://github.com/Robin0525/infinite-canvas-Robin-version/releases/latest) 下载 `Infinite-Canvas-Robin-Version_0.15.7_x64-setup.exe`，运行安装程序。安装器支持简体中文和英文，新安装默认预选简体中文。升级时默认选择“Do not uninstall / 不卸载”，以保留原有画布、API 配置和本地设置。
+1. 从 [GitHub Releases](https://github.com/Robin0525/infinite-canvas-Robin-version/releases/latest) 下载 `Infinite-Canvas-Robin-Version_0.15.7_x64-setup.exe`，运行安装程序。安装器支持简体中文和英文，每次启动默认预选简体中文，也可切换为英文。升级时默认选择“Do not uninstall / 不卸载”，以保留原有画布、API 配置和本地设置。
 2. 在配置中填入服务的 API 地址和密钥，选择模型后即可在画布生成内容。
 3. 如需保留 Beta 中的画布，先在 Beta 导出 ZIP，再导入正式版。也可在正式版的「配置 → 本地存储」选择自动备份目录。
 
@@ -35,7 +35,7 @@
 
 ### v0.15.7
 
-- Windows 安装器支持简体中文和英文，新安装默认选择简体中文。
+- Windows 安装器支持简体中文和英文，每次启动默认选择简体中文。
 - 已有正式版升级时默认选择“不卸载”，保留画布、API 配置和本地设置。
 
 ### v0.15.6

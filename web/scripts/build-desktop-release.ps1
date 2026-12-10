@@ -47,14 +47,27 @@ try {
     }
 
     $languageDefaults = @'
+!define MUI_LANGDLL_ALWAYSSHOW
 !define MUI_LANGDLL_WINDOWTITLE "Installer Language / 安装程序语言"
 !define MUI_LANGDLL_INFO "Select Chinese or English / 请选择中文或英文"
 
 Function .onInit
-  ; Use Simplified Chinese as the first-install default. Existing user choice is retained.
+  ; Use Simplified Chinese as the default on each run, including upgrades.
   StrCpy $LANGUAGE ${LANG_SIMPCHINESE}
 '@
     $content = $content.Replace($onInitMarker, $languageDefaults.TrimEnd())
+
+    $languageDialogMarker = '    !insertmacro MUI_LANGDLL_DISPLAY'
+    if (-not $content.Contains($languageDialogMarker)) {
+        throw 'The generated NSIS language selector call was not found.'
+    }
+    $languageDialogSetup = @'
+    ; Ignore the previous installer's saved language so each setup starts in Simplified Chinese.
+    DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
+    StrCpy $LANGUAGE ${LANG_SIMPCHINESE}
+    !insertmacro MUI_LANGDLL_DISPLAY
+'@
+    $content = $content.Replace($languageDialogMarker, $languageDialogSetup.TrimEnd())
 
     if (-not $content.Contains('!insertmacro MUI_LANGUAGE "SimpChinese"') -or
         -not $content.Contains('!insertmacro MUI_LANGUAGE "English"')) {
