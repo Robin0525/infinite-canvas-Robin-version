@@ -14,6 +14,23 @@ export async function exportCanvasProjects(
     fileName = projects.length === 1 ? projects[0].title : i18n.t("canvas.export.defaultProjectName"),
     onProgress?: (progress: CanvasExportProgress) => void,
 ) {
+    const zip = await createCanvasProjectArchive(projects, onProgress);
+    const saved = await downloadZipStream(
+        zip.stream,
+        `${safeFileName(fileName) || i18n.t("canvas.export.defaultProjectName")}.zip`,
+        zip.total,
+        ({ phase, completed, total }) => onProgress?.({
+            stage: phase === "stream" ? "archive" : "save",
+            completed,
+            total,
+            percent: phase === "stream" ? Math.min(90, Math.round(25 + (completed / Math.max(total, 1)) * 65)) : 95,
+        }),
+    );
+    if (saved) onProgress?.({ stage: "save", completed: zip.total, total: zip.total, percent: 100 });
+    return saved;
+}
+
+export async function createCanvasProjectArchive(projects: CanvasProject[], onProgress?: (progress: CanvasExportProgress) => void, requireMedia = false) {
     const zipFiles: { name: string; data?: BlobPart; size?: number; load?: () => Promise<BlobPart> }[] = [];
     const usedNames = new Set<string>();
     const directories = projects.map((project) => {
@@ -33,7 +50,10 @@ export async function exportCanvasProjects(
             const blob = storageKey.startsWith("image:") ? await getImageBlob(storageKey) : await getMediaBlob(storageKey);
             readMedia += 1;
             onProgress?.({ stage: "media", completed: readMedia, total: totalMedia, percent: totalMedia ? Math.round(5 + (readMedia / totalMedia) * 20) : 25 });
-            if (!blob) continue;
+            if (!blob) {
+                if (requireMedia) throw new Error(i18n.t("config.localStorage.exportMissing"));
+                continue;
+            }
             const path = `${directories[index]}/files/${safeFileName(storageKey)}.${fileExtension(blob.type, storageKey)}`;
             files.push({ storageKey, path, mimeType: blob.type || "application/octet-stream", bytes: blob.size });
             zipFiles.push({
@@ -55,20 +75,7 @@ export async function exportCanvasProjects(
     }
 
     const data: CanvasExportFile = { app: "infinite-canvas", version: 3, exportedAt: new Date().toISOString(), projects: exportedProjects };
-    const zip = createZipStream([{ name: "projects.json", data: JSON.stringify(data, null, 2) }, ...zipFiles]);
-    const saved = await downloadZipStream(
-        zip.stream,
-        `${safeFileName(fileName) || i18n.t("canvas.export.defaultProjectName")}.zip`,
-        zip.total,
-        ({ phase, completed, total }) => onProgress?.({
-            stage: phase === "stream" ? "archive" : "save",
-            completed,
-            total,
-            percent: phase === "stream" ? Math.min(90, Math.round(25 + (completed / Math.max(total, 1)) * 65)) : 95,
-        }),
-    );
-    if (saved) onProgress?.({ stage: "save", completed: zip.total, total: zip.total, percent: 100 });
-    return saved;
+    return createZipStream([{ name: "projects.json", data: JSON.stringify(data, null, 2) }, ...zipFiles]);
 }
 
 export async function exportCanvasNodes(nodes: CanvasNodeData[], fileName = i18n.t("canvas.export.defaultNodesName")) {

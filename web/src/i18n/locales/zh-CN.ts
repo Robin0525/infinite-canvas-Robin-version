@@ -454,6 +454,9 @@ export default {
             create: "新建文件夹",
             createTitle: "新建文件夹",
             stats: "{{folders}} 个文件夹 · {{projects}} 个画布",
+            collapseAll: "全部收起",
+            expandAll: "全部展开",
+            resizeTree: "调整目录栏宽度",
             destination: "保存路径",
             copy: "复制文件夹",
             move: "移动文件夹",
@@ -817,6 +820,9 @@ export default {
             resources: { image: "图片{{index}}", video: "视频{{index}}", audio: "音频{{index}}", text: "文本{{index}}" },
         },
         controls: { ratio: "比例", duplicate: "复制", delete: "删除", images: "{{count}} 张", runs: "{{count}} 次", reasoning: "推理" },
+        recycleBinTitle: "回收站",
+        progress: { queued: "排队等待提交", submit: "正在提交请求", wait: "正在等待生成", save: "正在接收并保存结果", elapsed: "已等待 {{time}}", processed: "已处理 {{count}} / {{total}} 项" },
+        workflow: { group: "工作流编组", ungroup: "取消编组", copy: "复制流程组", copyTitle: "{{title}} 副本", name: "流程组名称", defaultName: "流程组 {{count}}", locked: "锁定模式", free: "自由模式", toggleMode: "切换锁定与自由模式", color: "背景颜色", alreadyGrouped: "所选元素中已有流程组成员，请先取消原编组。", unlockToAdd: "请将流程组切换为自由模式，再向其中的元素组添加成员。" },
         multiSelection: {
             downloadAll: "下载全部",
             copyAll: "复制全部",
@@ -829,6 +835,7 @@ export default {
         },
         generation: {
             interrupted: "页面刷新后生成已中断，请重新生成。",
+            overviewFailed: "生成结果总览制作失败，可查看已生成的子图。",
             front: "正面视角",
             rotateRight: "向右旋转 {{angle}} 度",
             rotateLeft: "向左旋转 {{angle}} 度",
@@ -948,6 +955,12 @@ export default {
         description: "渠道聚合、模型选择和同步偏好",
         modalDescription: "渠道聚合、默认模型和同步偏好",
         tabs: { channels: "渠道", preferences: "偏好设置", promptSources: "提示词来源", localStorage: "本地存储" },
+        localStorage: {
+            title: "本地存储用量", description: "查看当前设备上应用的数据占用。", refresh: "刷新", readFailed: "读取本地存储失败",
+            indexedDbUsage: "应用数据", contentEstimate: "按记录内容估算", siteUsage: "已用空间", siteUsageHint: "浏览器报告的站点用量", quota: "存储配额", quotaHint: "浏览器报告的可用总额度", quotaProgress: "配额使用率",
+            mainDatabase: "应用数据库", records: "{{count}} 条", stores: { appState: "应用状态", images: "图片文件", media: "媒体文件", generationErrors: "生成错误诊断日志", imageLogs: "图片生成记录", videoLogs: "视频生成记录", agentMessages: "Agent 对话消息", promptCache: "提示词缓存" },
+            library: "画布本地目录", libraryDefault: "默认 · 应用本地存储", libraryDescription: "选择目录后，应用会按画布库的文件夹结构自动保存可导入的工作流 ZIP，包含关联媒体。", choose: "选择目录", reset: "使用默认", sync: "立即保存", syncing: "正在保存到本地目录…", synced: "已保存到本地目录", syncFailed: "保存到本地目录失败", exportMissing: "有媒体未保存，无法完整备份工作流",
+        },
         promptSources: {
             add: "新增来源",
             deleteTitle: "删除「{{name}}」？",

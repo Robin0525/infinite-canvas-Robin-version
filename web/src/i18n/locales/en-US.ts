@@ -454,6 +454,9 @@ export default {
             create: "New folder",
             createTitle: "New folder",
             stats: "{{folders}} folders · {{projects}} canvases",
+            collapseAll: "Collapse all",
+            expandAll: "Expand all",
+            resizeTree: "Resize folder sidebar",
             destination: "Location",
             copy: "Copy folder",
             move: "Move folder",
@@ -818,6 +821,9 @@ export default {
             resources: { image: "Image {{index}}", video: "Video {{index}}", audio: "Audio {{index}}", text: "Text {{index}}" },
         },
         controls: { ratio: "Ratio", duplicate: "Duplicate", delete: "Delete", images: "{{count}} images", runs: "{{count}} runs", reasoning: "Reasoning" },
+        recycleBinTitle: "Recycle bin",
+        progress: { queued: "Queued", submit: "Submitting request", wait: "Waiting for generation", save: "Receiving and saving results", elapsed: "Elapsed {{time}}", processed: "{{count}} of {{total}} processed" },
+        workflow: { group: "Group workflow", ungroup: "Ungroup", copy: "Copy workflow group", copyTitle: "{{title}} Copy", name: "Workflow group name", defaultName: "Workflow group {{count}}", locked: "Locked", free: "Free", toggleMode: "Switch group mode", color: "Background color", alreadyGrouped: "Some selected nodes already belong to a workflow group. Ungroup them first.", unlockToAdd: "Switch the workflow group to Free mode before adding element group members." },
         multiSelection: {
             downloadAll: "Download all",
             copyAll: "Duplicate all",
@@ -830,6 +836,7 @@ export default {
         },
         generation: {
             interrupted: "Generation was interrupted by a page refresh. Generate again.",
+            overviewFailed: "Could not create the result overview. Generated images are available in the result nodes.",
             front: "front view",
             rotateRight: "rotated {{angle}} degrees right",
             rotateLeft: "rotated {{angle}} degrees left",
@@ -963,6 +970,12 @@ export default {
         description: "Provider aggregation, model selection, and sync preferences",
         modalDescription: "Provider aggregation, default models, and sync preferences",
         tabs: { channels: "Providers", preferences: "Preferences", promptSources: "Prompt sources", localStorage: "Local storage" },
+        localStorage: {
+            title: "Local storage usage", description: "Review how much data the application stores on this device.", refresh: "Refresh", readFailed: "Unable to read local storage",
+            indexedDbUsage: "Application data", contentEstimate: "Estimated from record contents", siteUsage: "Space used", siteUsageHint: "Site usage reported by the browser", quota: "Storage quota", quotaHint: "Total allowance reported by the browser", quotaProgress: "Quota used",
+            mainDatabase: "Application database", records: "{{count}} records", stores: { appState: "Application state", images: "Image files", media: "Media files", generationErrors: "Generation error logs", imageLogs: "Image generation history", videoLogs: "Video generation history", agentMessages: "Agent messages", promptCache: "Prompt cache" },
+            library: "Canvas library directory", libraryDefault: "Default · application storage", libraryDescription: "Choose a directory to automatically save importable workflow ZIPs with media in the same folder structure as your canvas library.", choose: "Choose directory", reset: "Use default", sync: "Save now", syncing: "Saving to local directory…", synced: "Saved to local directory", syncFailed: "Unable to save to the local directory", exportMissing: "Some media is missing and the workflow cannot be fully backed up",
+        },
         promptSources: {
             add: "Add source",
             deleteTitle: "Delete “{{name}}”?",

@@ -1,4 +1,4 @@
-import { FileText, ImagePlus, Images, Library, Maximize2, Settings2, Video } from "lucide-react";
+import { FileText, ImagePlus, Images, Library, Maximize2, Video } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -24,10 +24,6 @@ export const navigationTools = [
     {
         slug: "team-library",
         icon: Library,
-    },
-    {
-        slug: "config",
-        icon: Settings2,
     },
 ] as const;
 

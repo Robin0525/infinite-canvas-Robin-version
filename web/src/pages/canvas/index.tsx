@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { App, Breadcrumb, Button, Input, Modal } from "antd";
-import { Download, FileUp, FolderInput, FolderPlus, Plus } from "lucide-react";
+import { App, Breadcrumb, Button, Input, Modal, Tree } from "antd";
+import type { TreeDataNode } from "antd";
+import { Download, File, FileUp, Folder, FolderInput, FolderPlus, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { readZip } from "@/lib/zip";
@@ -25,6 +26,8 @@ export default function CanvasPage() {
     const [searchParams] = useSearchParams();
     const inputRef = useRef<HTMLInputElement>(null);
     const autoOpenRef = useRef(false);
+    const sidebarDrag = useRef<{ x: number; width: number } | null>(null);
+    const [sidebarWidth, setSidebarWidth] = useState<number>();
     const [exporting, setExporting] = useState(false);
     const hydrated = useCanvasStore((state) => state.hydrated);
     const projects = useCanvasStore((state) => state.projects);
@@ -50,7 +53,52 @@ export default function CanvasPage() {
     const currentFolderId = requestedFolderId && folders.some((folder) => folder.id === requestedFolderId) ? requestedFolderId : undefined;
     const currentFolders = folders.filter((folder) => folder.parentId === currentFolderId).sort((a, b) => a.title.localeCompare(b.title));
     const currentProjects = projects.filter((project) => project.folderId === currentFolderId);
-    const breadcrumbs = folderPath(currentFolderId, folders);
+    const breadcrumbs = useMemo(() => folderPath(currentFolderId, folders), [currentFolderId, folders]);
+    const folderTree = useMemo(() => {
+        const byParent = new Map<string, typeof folders>();
+        for (const folder of folders) {
+            const parent = folder.parentId || "";
+            const siblings = byParent.get(parent) ?? [];
+            siblings.push(folder);
+            byParent.set(parent, siblings);
+        }
+        const projectCounts = new Map<string, number>();
+        for (const { folderId } of projects) {
+            if (folderId) projectCounts.set(folderId, (projectCounts.get(folderId) ?? 0) + 1);
+        }
+        const children = (parent: string): TreeDataNode[] => (byParent.get(parent) ?? [])
+            .sort((a, b) => a.title.localeCompare(b.title))
+            .map((folder) => {
+                const childFolders = children(folder.id);
+                const folderCount = childFolders.length;
+                const projectCount = projectCounts.get(folder.id) ?? 0;
+                const stats = t("canvas.folder.stats", { folders: folderCount, projects: projectCount });
+                return {
+                    key: folder.id, children: childFolders,
+                    title: (
+                        <span className="flex items-center gap-1.5">
+                            <Folder className="size-4 shrink-0" aria-hidden="true" />
+                            <span className="min-w-0 truncate" title={folder.title}>{folder.title}</span>
+                            <span title={stats} className="inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums text-stone-500 dark:text-stone-400">
+                                <span className="sr-only">{stats}</span>
+                                <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+                                    ({folderCount}<Folder className="size-3" />, {projectCount}<File className="size-3" />)
+                                </span>
+                            </span>
+                        </span>
+                    ),
+                };
+            });
+        return [{
+            key: "",
+            title: <span className="flex items-center gap-1.5"><Folder className="size-4 shrink-0" aria-hidden="true" /><span className="truncate">{t("canvas.folder.root")}</span></span>,
+            children: children(""),
+        }];
+    }, [folders, projects, t]);
+    const [expandedFolders, setExpandedFolders] = useState<React.Key[]>([""]);
+    useEffect(() => {
+        if (breadcrumbs.length) setExpandedFolders((current) => [...new Set([...current, "", ...breadcrumbs.slice(0, -1).map((folder) => folder.id)])]);
+    }, [breadcrumbs]);
     const enterProject = (id: string) => {
         navigate(`/canvas/${id}${agentQuery}`);
     };
@@ -132,7 +180,43 @@ export default function CanvasPage() {
 
     return (
         <main className="h-full overflow-auto bg-background text-stone-950 dark:text-stone-100">
-            <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-10">
+            <div className="mx-auto flex min-h-full max-w-[1600px] gap-6 px-6 py-8">
+                <aside className="sticky top-0 flex h-fit max-h-[calc(100vh-7rem)] w-48 max-w-[55%] shrink-0 flex-col self-start border-r border-stone-200 pr-3 dark:border-stone-800 lg:w-56"
+                    style={{ width: sidebarWidth }} aria-label={t("canvas.folder.root")}>
+                    <div className="min-h-0 overflow-x-hidden overflow-y-auto">
+                        <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 px-2 py-1 text-xs text-stone-600 dark:text-stone-300">
+                            <button type="button" className="rounded px-1 py-1 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setExpandedFolders([])}>{t("canvas.folder.collapseAll")}</button>
+                            <button type="button" className="rounded px-1 py-1 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setExpandedFolders(["", ...folders.map((folder) => folder.id)])}>{t("canvas.folder.expandAll")}</button>
+                        </div>
+                        <Tree blockNode autoExpandParent={false} treeData={folderTree} selectedKeys={[currentFolderId ?? ""]}
+                            className="[&_.ant-tree-node-content-wrapper]:min-w-0"
+                            classNames={{ itemTitle: "block overflow-hidden" }}
+                            expandedKeys={expandedFolders}
+                            onExpand={setExpandedFolders}
+                            onSelect={(_, { node }) => openFolder(String(node.key) || undefined)} />
+                    </div>
+                    <button type="button" aria-label={t("canvas.folder.resizeTree")} title={t("canvas.folder.resizeTree")}
+                        className="absolute inset-y-0 -right-px z-10 w-3 translate-x-1/2 touch-none cursor-col-resize hover:bg-black/5 dark:hover:bg-white/10"
+                        onPointerDown={(event) => {
+                            if (event.button !== 0) return;
+                            event.preventDefault();
+                            const { currentTarget } = event;
+                            sidebarDrag.current = { x: event.clientX, width: currentTarget.parentElement!.offsetWidth };
+                            currentTarget.setPointerCapture(event.pointerId);
+                        }}
+                        onPointerMove={(event) => {
+                            const start = sidebarDrag.current;
+                            if (start) setSidebarWidth(Math.max(180, start.width + event.clientX - start.x));
+                        }}
+                        onLostPointerCapture={() => { sidebarDrag.current = null; }}
+                        onKeyDown={(event) => {
+                            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                            event.preventDefault();
+                            const width = event.currentTarget.parentElement!.offsetWidth;
+                            setSidebarWidth(Math.max(180, width + (event.key === "ArrowLeft" ? -24 : 24)));
+                        }} />
+                </aside>
+                <div className="flex min-w-0 flex-1 flex-col gap-8">
                 <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-6 dark:border-stone-800">
                     <div>
                         <p className="text-xs text-stone-500">{t("canvas.library")}</p>
@@ -197,6 +281,7 @@ export default function CanvasPage() {
                         </Button>
                     </section>
                 )}
+                </div>
             </div>
 
             <input ref={inputRef} type="file" accept="application/zip,.zip" className="hidden" onChange={(event) => void importCanvas(event.target.files?.[0])} />

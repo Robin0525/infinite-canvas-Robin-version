@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
 import { generationErrorMessage } from "@/services/api/generation-errors";
+import { setGenerationProgress, useGenerationProgress, type GenerationProgress } from "@/stores/canvas/use-generation-progress";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
 import { requestVideoGeneration, storeGeneratedVideo } from "@/services/api/video";
 import { defaultConfig, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
@@ -47,6 +48,8 @@ import { CanvasElementGroupControls } from "@/components/canvas/canvas-element-g
 import { CanvasNodeHoverToolbar, CanvasNodeInfoModal } from "@/components/canvas/canvas-node-hover-toolbar";
 import { CanvasImagePreviewModal } from "@/components/canvas/canvas-image-preview-modal";
 import { CanvasMultiSelectionToolbar } from "@/components/canvas/canvas-multi-selection-toolbar";
+import { CanvasWorkflowGroup, CanvasWorkflowGroupToolbar } from "@/components/canvas/canvas-workflow-group";
+import { constrainWorkflowNodes, copyWorkflowGroup, getWorkflowDragOrigins, moveWorkflowDragNodes, workflowBounds, WORKFLOW_COLORS, WORKFLOW_HEADER, WORKFLOW_PADDING } from "@/lib/canvas/canvas-workflow-groups";
 import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
 import { Minimap } from "@/components/canvas/canvas-mini-map";
 import { CanvasNode } from "@/components/canvas/canvas-node";
@@ -98,6 +101,7 @@ import {
     type CanvasNodeData,
     type CanvasNodeMetadata,
     type CanvasNodeTypeId,
+    type CanvasWorkflowGroup as WorkflowGroup,
     type ConnectionHandle,
     type ContextMenuState,
     type Position,
@@ -121,6 +125,7 @@ type ConnectionDropTarget = {
 };
 
 type CanvasHistoryEntry = Pick<CanvasClipboard, "nodes" | "connections"> & {
+    workflowGroups: WorkflowGroup[];
     chatSessions: CanvasAssistantSession[];
     activeChatId: string | null;
     backgroundMode: CanvasBackgroundMode;
@@ -289,7 +294,7 @@ function InfiniteCanvasPage() {
         hasMoved: boolean;
         startX: number;
         startY: number;
-        initialSelectedNodes: Map<string, Position>;
+        initialSelectedNodes: ReturnType<typeof getWorkflowDragOrigins>;
         movedIds: Set<string>;
     }>({
         isDraggingNode: false,
@@ -314,8 +319,86 @@ function InfiniteCanvasPage() {
     const deleteProjects = useCanvasStore((state) => state.deleteProjects);
     const currentProject = useCanvasStore((state) => state.projects.find((project) => project.id === projectId));
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const [nodes, setNodes] = useState<CanvasNodeData[]>([]);
+    const [nodes, setNodesState] = useState<CanvasNodeData[]>([]);
     const [connections, setConnections] = useState<CanvasConnection[]>([]);
+    const [workflowGroups, setWorkflowGroups] = useState<WorkflowGroup[]>([]);
+    const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
+    const workflowByMember = useMemo(() => new Map(workflowGroups.flatMap((group) => group.nodeIds.map((id) => [id, group] as const))), [workflowGroups]);
+    const selectedWorkflow = workflowGroups.find((group) => group.id === selectedWorkflowId);
+    const workflowsRef = useRef(workflowGroups);
+    const workflowByMemberRef = useRef(workflowByMember);
+    const workflowDragRef = useRef<{ group: WorkflowGroup; x: number; y: number; nodes: Map<string, Position> } | null>(null);
+    const setNodes = useCallback((update: React.SetStateAction<CanvasNodeData[]>) => {
+        setNodesState((previous) => {
+            if (typeof update !== "function") return update;
+            const groups = workflowsRef.current;
+            const next = update(previous);
+            if (!groups.length) return next;
+            const protectedNodes = new Map(previous.filter((node) => workflowByMemberRef.current.get(node.id)?.locked).map((node) => [node.id, node]));
+            return constrainWorkflowNodes(next.map((node) => {
+                const original = protectedNodes.get(node.id);
+                if (!original || (node.position === original.position && node.width === original.width && node.height === original.height && node.metadata?.groupId === original.metadata?.groupId)) return node;
+                return { ...node, position: original.position, width: original.width, height: original.height, metadata: { ...node.metadata, groupId: original.metadata?.groupId } };
+            }), groups);
+        });
+    }, []);
+
+    const createWorkflowGroup = useCallback(() => {
+        const ids = new Set(selectedNodeIdsRef.current);
+        if (ids.size < 2) return;
+        const currentNodes = nodesRef.current;
+        for (const node of currentNodes) {
+            if (!ids.has(node.id)) continue;
+            if (node.metadata?.groupId) ids.add(node.metadata.groupId);
+            if (node.metadata?.batchRootId) ids.add(node.metadata.batchRootId);
+        }
+        for (const node of currentNodes) {
+            if (node.metadata?.groupId && ids.has(node.metadata.groupId)) ids.add(node.id);
+            if (ids.has(node.id)) node.metadata?.batchChildIds?.forEach((id) => ids.add(id));
+        }
+        if ([...ids].some((id) => workflowByMemberRef.current.has(id))) {
+            message.info(t("canvas.workflow.alreadyGrouped"));
+            return;
+        }
+        const bounds = workflowBounds(currentNodes.filter((node) => ids.has(node.id)));
+        if (!bounds) return;
+        const group: WorkflowGroup = {
+            id: nanoid(), title: t("canvas.workflow.defaultName", { count: workflowsRef.current.length + 1 }), nodeIds: [...ids], locked: true, color: WORKFLOW_COLORS[0],
+            x: bounds.left - WORKFLOW_PADDING, y: bounds.top - WORKFLOW_HEADER - WORKFLOW_PADDING,
+            width: bounds.right - bounds.left + WORKFLOW_PADDING * 2, height: bounds.bottom - bounds.top + WORKFLOW_HEADER + WORKFLOW_PADDING * 2,
+        };
+        setWorkflowGroups((current) => [...current, group]);
+        setSelectedWorkflowId(group.id);
+        setSelectedNodeIds(new Set());
+        setSelectedConnectionId(null);
+        setToolbarNodeId(null);
+        setDialogNodeId(null);
+        setContextMenu(null);
+        setConnectingParams(null);
+        setPendingConnectionCreate(null);
+    }, [message, t]);
+
+    const updateWorkflowGroup = useCallback((id: string, patch: Partial<WorkflowGroup>) => {
+        const group = workflowsRef.current.find((item) => item.id === id);
+        if (!group) return;
+        const next = { ...group, ...patch };
+        if (patch.width != null || patch.height != null) {
+            const bounds = workflowBounds(nodesRef.current.filter((node) => group.nodeIds.includes(node.id)));
+            const right = next.x + next.width;
+            const bottom = next.y + next.height;
+            if (patch.x != null) next.x = Math.min(next.x, right - 160, (bounds?.left ?? Infinity) - 8);
+            if (patch.y != null) next.y = Math.min(next.y, bottom - 100, (bounds?.top ?? Infinity) - WORKFLOW_HEADER);
+            next.width = Math.max(160, right - next.x, (bounds?.right ?? -Infinity) - next.x + 8);
+            next.height = Math.max(100, bottom - next.y, (bounds?.bottom ?? -Infinity) - next.y + 8);
+        }
+        setWorkflowGroups((current) => current.map((item) => item.id === id ? next : item));
+    }, []);
+
+    const ungroupWorkflow = useCallback(() => {
+        if (!selectedWorkflowId) return;
+        setWorkflowGroups((current) => current.filter((group) => group.id !== selectedWorkflowId));
+        setSelectedWorkflowId(null);
+    }, [selectedWorkflowId]);
     const [chatSessions, setChatSessions] = useState<CanvasAssistantSession[]>([]);
     const [activeChatId, setActiveChatId] = useState<string | null>(null);
     const [viewport, setViewport] = useState<ViewportTransform>({ x: 0, y: 0, k: 1 });
@@ -331,7 +414,7 @@ function InfiniteCanvasPage() {
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
-    const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
+    const [runningNodeIds, setRunningNodeIds] = useState<Set<string>>(() => new Set());
     const [isMiniMapOpen, setIsMiniMapOpen] = useState(false);
     const [backgroundMode, setBackgroundMode] = useState<CanvasBackgroundMode>("lines");
     const [showImageInfo, setShowImageInfo] = useState(false);
@@ -378,12 +461,13 @@ function InfiniteCanvasPage() {
         (): CanvasHistoryEntry => ({
             nodes: nodesRef.current,
             connections: connectionsRef.current,
+            workflowGroups,
             chatSessions,
             activeChatId,
             backgroundMode,
             showImageInfo,
         }),
-        [activeChatId, backgroundMode, chatSessions, showImageInfo],
+        [activeChatId, backgroundMode, chatSessions, showImageInfo, workflowGroups],
     );
 
     const cleanupCanvasFiles = useCallback(
@@ -395,29 +479,55 @@ function InfiniteCanvasPage() {
 
     const startGenerationRequest = useCallback((targetNodeId: string, originNodeId: string, runningId = originNodeId, controller = new AbortController()) => {
         const previous = generationRequestsRef.current.get(targetNodeId);
-        if (previous?.controller !== controller) previous?.controller.abort();
+        if (previous?.controller === controller) return controller;
+        previous?.controller.abort();
         generationRequestsRef.current.set(targetNodeId, { targetNodeId, originNodeId, runningNodeId: runningId, controller });
+        setGenerationProgress(targetNodeId, { stage: targetNodeId === runningId ? "submit" : "queued", started: Date.now() });
+        setRunningNodeIds((current) => current.has(runningId) ? current : new Set([...current, runningId]));
         return controller;
+    }, []);
+
+    const updateGenerationProgress = useCallback((id: string, controller: AbortController, patch: Partial<GenerationProgress>) => {
+        const current = useGenerationProgress.getState().byId[id];
+        if (current && generationRequestsRef.current.get(id)?.controller === controller) setGenerationProgress(id, { ...current, ...patch });
     }, []);
 
     const finishGenerationRequest = useCallback((targetNodeId: string, controller: AbortController) => {
         const request = generationRequestsRef.current.get(targetNodeId);
-        if (request?.controller === controller) generationRequestsRef.current.delete(targetNodeId);
+        if (request?.controller !== controller) return;
+        generationRequestsRef.current.delete(targetNodeId);
+        setGenerationProgress(targetNodeId);
+        if (![...generationRequestsRef.current.values()].some((item) => item.runningNodeId === request.runningNodeId)) {
+            setRunningNodeIds((current) => new Set([...current].filter((id) => id !== request.runningNodeId)));
+        }
     }, []);
+
+    const finishGenerationRun = useCallback((controller: AbortController) => {
+        for (const request of generationRequestsRef.current.values()) {
+            if (request.controller === controller) finishGenerationRequest(request.targetNodeId, controller);
+        }
+    }, [finishGenerationRequest]);
 
     const stopGenerationByRunningId = useCallback((runningId: string) => {
         const affectedNodeIds = new Set<string>();
         generationRequestsRef.current.forEach((request) => {
             if (request.runningNodeId !== runningId) return;
             request.controller.abort();
-            generationRequestsRef.current.delete(request.targetNodeId);
+            finishGenerationRequest(request.targetNodeId, request.controller);
             affectedNodeIds.add(request.targetNodeId);
             affectedNodeIds.add(request.originNodeId);
         });
-        setRunningNodeId((current) => (current === runningId ? null : current));
         if (!affectedNodeIds.size) return;
         setNodes((prev) => prev.map((node) => (affectedNodeIds.has(node.id) && node.metadata?.status === NODE_STATUS_LOADING ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_IDLE, errorDetails: undefined } } : node)));
-    }, []);
+    }, [finishGenerationRequest]);
+
+    useEffect(() => () => {
+        for (const request of generationRequestsRef.current.values()) {
+            request.controller.abort();
+            setGenerationProgress(request.targetNodeId);
+        }
+        generationRequestsRef.current.clear();
+    }, [projectId]);
 
     const confirmStopGeneration = useCallback(
         (nodeId: string) => {
@@ -446,7 +556,11 @@ function InfiniteCanvasPage() {
             const restoredNodes = await hydrateCanvasImages(resetInterruptedGeneration(project.nodes));
             const arrangedNodes = layoutAllElementGroups(syncElementGroupOrders(restoredNodes));
             const restoredSessions = await hydrateAssistantImages(project.chatSessions || []);
-            setNodes(arrangedNodes);
+            const restoredGroups = project.workflowGroups || [];
+            const restoredLayout = constrainWorkflowNodes(arrangedNodes, restoredGroups);
+            setWorkflowGroups(restoredGroups);
+            setSelectedWorkflowId(null);
+            setNodes(restoredLayout);
             setConnections(project.connections);
             setChatSessions(restoredSessions);
             setActiveChatId(project.activeChatId || null);
@@ -459,8 +573,9 @@ function InfiniteCanvasPage() {
                 historyCommitTimerRef.current = null;
             }
             lastHistoryRef.current = {
-                nodes: arrangedNodes,
+                nodes: restoredLayout,
                 connections: project.connections,
+                workflowGroups: restoredGroups,
                 chatSessions: restoredSessions,
                 activeChatId: project.activeChatId || null,
                 backgroundMode: project.backgroundMode,
@@ -478,12 +593,13 @@ function InfiniteCanvasPage() {
     }, [openAgentPanel, projectLoaded, searchParams]);
 
     useEffect(() => {
-        if (!projectLoaded || isNodeDragging || applyingHistoryRef.current || historyPausedRef.current) return;
+        if (!projectLoaded || isNodeDragging || isNodeResizing || applyingHistoryRef.current || historyPausedRef.current) return;
         const next = createHistoryEntry();
         const previous = lastHistoryRef.current;
         if (
             previous?.nodes === next.nodes &&
             previous.connections === next.connections &&
+            previous.workflowGroups === next.workflowGroups &&
             previous.chatSessions === next.chatSessions &&
             previous.activeChatId === next.activeChatId &&
             previous.backgroundMode === next.backgroundMode &&
@@ -509,12 +625,12 @@ function InfiniteCanvasPage() {
                 historyCommitTimerRef.current = null;
             }
         };
-    }, [activeChatId, backgroundMode, chatSessions, connections, createHistoryEntry, isNodeDragging, nodes, projectLoaded, showImageInfo]);
+    }, [activeChatId, backgroundMode, chatSessions, connections, createHistoryEntry, isNodeDragging, isNodeResizing, nodes, projectLoaded, showImageInfo]);
 
     useEffect(() => {
-        if (!projectLoaded || isNodeDragging || historyPausedRef.current) return;
-        updateProject(projectId, { nodes, connections, chatSessions, activeChatId, backgroundMode, showImageInfo });
-    }, [activeChatId, backgroundMode, chatSessions, connections, isNodeDragging, nodes, projectId, projectLoaded, showImageInfo, updateProject]);
+        if (!projectLoaded || isNodeDragging || isNodeResizing || historyPausedRef.current) return;
+        updateProject(projectId, { nodes, connections, workflowGroups, chatSessions, activeChatId, backgroundMode, showImageInfo });
+    }, [activeChatId, backgroundMode, chatSessions, connections, isNodeDragging, isNodeResizing, nodes, projectId, projectLoaded, showImageInfo, updateProject, workflowGroups]);
 
     useEffect(() => {
         if (!dialogNodeId) setNodeImageSettingsOpen(false);
@@ -534,13 +650,15 @@ function InfiniteCanvasPage() {
 
     useLayoutEffect(() => {
         nodesRef.current = nodes;
+        workflowsRef.current = workflowGroups;
+        workflowByMemberRef.current = workflowByMember;
         connectionsRef.current = connections;
         selectedNodeIdsRef.current = selectedNodeIds;
         viewportRef.current = viewport;
         connectingParamsRef.current = connectingParams;
         connectionTargetNodeIdRef.current = connectionTargetNodeId;
         pendingConnectionCreateRef.current = pendingConnectionCreate;
-    }, [nodes, connections, selectedNodeIds, viewport, connectingParams, connectionTargetNodeId, pendingConnectionCreate]);
+    }, [nodes, connections, selectedNodeIds, viewport, connectingParams, connectionTargetNodeId, pendingConnectionCreate, workflowGroups, workflowByMember]);
 
     useLayoutEffect(() => {
         selectionBoxRef.current = selectionBox;
@@ -603,7 +721,7 @@ function InfiniteCanvasPage() {
 
     const connectNodes = useCallback(
         (current: ConnectionHandle, targetNodeId: string) => {
-            if (current.nodeId === targetNodeId) return;
+            if (current.nodeId === targetNodeId || workflowByMemberRef.current.get(current.nodeId)?.locked || workflowByMemberRef.current.get(targetNodeId)?.locked) return;
 
             const connection = normalizeConnection(current.nodeId, targetNodeId, nodesRef.current, current.handleType);
             if (!connection) {
@@ -668,7 +786,7 @@ function InfiniteCanvasPage() {
 
                     if (!hitsHandle && !hitsInside && !hitsExpanded) return;
                     isNearNode = true;
-                    if (node.id === current.nodeId || !normalizeConnection(current.nodeId, node.id, nodesRef.current, current.handleType)) return;
+                    if (node.id === current.nodeId || workflowByMemberRef.current.get(node.id)?.locked || !normalizeConnection(current.nodeId, node.id, nodesRef.current, current.handleType)) return;
 
                     const priority = hitsInside ? 0 : hitsHandle ? 1 : 2;
                     if (priority < bestPriority) {
@@ -863,10 +981,12 @@ function InfiniteCanvasPage() {
     const deleteNodes = useCallback(
         (ids: Set<string>) => {
             if (!ids.size) return;
-            const allIds = new Set(ids);
+            const allIds = new Set([...ids].filter((id) => !workflowByMemberRef.current.get(id)?.locked));
             nodesRef.current.forEach((node) => {
-                if (ids.has(node.id)) node.metadata?.batchChildIds?.forEach((childId) => allIds.add(childId));
+                if (allIds.has(node.id)) node.metadata?.batchChildIds?.forEach((childId) => { if (!workflowByMemberRef.current.get(childId)?.locked) allIds.add(childId); });
             });
+            if (!allIds.size) return;
+            setWorkflowGroups((current) => current.map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => !allIds.has(id)) })).filter((group) => group.nodeIds.length));
             setNodes((prev) => {
                 const next = prev.filter((node) => !allIds.has(node.id));
                 return layoutAllElementGroups(
@@ -899,7 +1019,6 @@ function InfiniteCanvasPage() {
             setMaskEditNodeId((current) => (current && allIds.has(current) ? null : current));
             setAngleNodeId((current) => (current && allIds.has(current) ? null : current));
             setPreviewNodeId((current) => (current && allIds.has(current) ? null : current));
-            setRunningNodeId((current) => (current && allIds.has(current) ? null : current));
             setContextMenu((current) => (current?.type === "node" && allIds.has(current.nodeId) ? null : current));
             cleanupCanvasFiles({ projectId, nodes: nodesRef.current.filter((node) => !allIds.has(node.id)), chatSessions });
         },
@@ -907,6 +1026,8 @@ function InfiniteCanvasPage() {
     );
 
     const deleteConnection = useCallback((connectionId: string) => {
+        const edge = connectionsRef.current.find((connection) => connection.id === connectionId);
+        if (edge && [edge.fromNodeId, edge.toNodeId].some((id) => workflowByMemberRef.current.get(id)?.locked)) return;
         setConnections((prev) => prev.filter((conn) => conn.id !== connectionId));
         setSelectedConnectionId((current) => (current === connectionId ? null : current));
         setContextMenu((current) => (current?.type === "connection" && current.connectionId === connectionId ? null : current));
@@ -914,6 +1035,7 @@ function InfiniteCanvasPage() {
 
     const deselectCanvas = useCallback(() => {
         cancelPendingConnectionCreate();
+        setSelectedWorkflowId(null);
         setSelectedNodeIds(new Set());
         setSelectedConnectionId(null);
         setContextMenu(null);
@@ -927,16 +1049,28 @@ function InfiniteCanvasPage() {
     const clearCanvas = useCallback(() => {
         setNodes([]);
         setConnections([]);
+        setWorkflowGroups([]);
         setInfoNodeId(null);
         setCropNodeId(null);
         setMaskEditNodeId(null);
         setAngleNodeId(null);
         setPreviewNodeId(null);
-        setRunningNodeId(null);
         deselectCanvas();
         setClearConfirmOpen(false);
         cleanupCanvasFiles({ projectId, nodes: [], chatSessions: [] });
     }, [cleanupCanvasFiles, deselectCanvas, projectId]);
+
+    const duplicateWorkflowGroup = useCallback((group: WorkflowGroup) => {
+        const copy = copyWorkflowGroup(group, nodesRef.current, connectionsRef.current, workflowsRef.current, t("canvas.workflow.copyTitle", { title: group.title }));
+        deselectCanvas();
+        setNodes((current) => [...current, ...copy.nodes]);
+        setConnections((current) => [...current, ...copy.connections]);
+        setWorkflowGroups((current) => [...current, copy.group]);
+        setSelectedWorkflowId(copy.group.id);
+        const { x, y, width, height } = copy.group;
+        const k = Math.max(0.05, Math.min(viewportRef.current.k, size.width * 0.85 / width, size.height * 0.75 / height));
+        setViewport({ k, x: size.width / 2 - (x + width / 2) * k, y: size.height / 2 - (y + height / 2) * k });
+    }, [deselectCanvas, setNodes, size.height, size.width, t]);
 
     const duplicateNode = useCallback((nodeId: string) => {
         const source = nodesRef.current.find((node) => node.id === nodeId);
@@ -1159,7 +1293,7 @@ function InfiniteCanvasPage() {
             message.info(t("canvas.autoArrange.needConnectedNodes"));
             return;
         }
-        setNodes(result.nodes);
+        setNodes(() => result.nodes);
         setContextMenu(null);
         message.success(t("canvas.autoArrange.done", { count: result.atomCount }));
     }, [message, t]);
@@ -1172,6 +1306,8 @@ function InfiniteCanvasPage() {
         applyingHistoryRef.current = true;
         setNodes(entry.nodes);
         setConnections(entry.connections);
+        setWorkflowGroups(entry.workflowGroups);
+        setSelectedWorkflowId(null);
         setChatSessions(entry.chatSessions);
         setActiveChatId(entry.activeChatId);
         setBackgroundMode(entry.backgroundMode);
@@ -1242,6 +1378,16 @@ function InfiniteCanvasPage() {
             setNodeCreatePosition(null);
             if (pendingConnectionCreateRef.current) cancelPendingConnectionCreate();
             if (event.button !== 0) return;
+            const workflowId = (event.target as Element).closest<HTMLElement>("[data-workflow-group-id]")?.dataset.workflowGroupId;
+            setSelectedWorkflowId(workflowId && !event.ctrlKey && !event.metaKey ? workflowId : null);
+            const group = workflowId ? workflowsRef.current.find((item) => item.id === workflowId) : undefined;
+            if (group && !event.ctrlKey && !event.metaKey) {
+                const ids = new Set(group.nodeIds);
+                workflowDragRef.current = { group, x: event.clientX, y: event.clientY, nodes: new Map(nodesRef.current.filter((node) => ids.has(node.id)).map((node) => [node.id, node.position])) };
+                setDialogNodeId(null);
+                setToolbarNodeId(null);
+                setHoveredNodeId(null);
+            }
 
             if (!event.ctrlKey && !event.metaKey) {
                 setSelectionBox(null);
@@ -1273,6 +1419,7 @@ function InfiniteCanvasPage() {
     // Selection-only logic shared by the bubbling drag entry point and outer capture handler.
     // Returns the single target ID after the click, or null for multi-selection or deselection, to sync the toolbar.
     const selectNodeByEvent = useCallback((event: Pick<ReactMouseEvent, "shiftKey" | "metaKey" | "ctrlKey">, nodeId: string) => {
+        setSelectedWorkflowId(null);
         const nextSelected = new Set(selectedNodeIdsRef.current);
         if (event.shiftKey || event.metaKey || event.ctrlKey) {
             if (nextSelected.has(nodeId)) nextSelected.delete(nodeId);
@@ -1319,12 +1466,13 @@ function InfiniteCanvasPage() {
                 });
             }
         });
+        for (const id of dragIds) if (workflowByMemberRef.current.get(id)?.locked) dragIds.delete(id);
         dragRef.current = {
             isDraggingNode: true,
             hasMoved: false,
             startX: event.clientX,
             startY: event.clientY,
-            initialSelectedNodes: new Map(currentNodes.filter((node) => dragIds.has(node.id)).map((node) => [node.id, node.position])),
+            initialSelectedNodes: getWorkflowDragOrigins(currentNodes, dragIds, workflowByMemberRef.current),
             movedIds: dragIds,
         };
         historyPausedRef.current = true;
@@ -1356,14 +1504,11 @@ function InfiniteCanvasPage() {
             if (dragRef.current.hasMoved && clientX != null && clientY != null) {
                 const movedIds = dragRef.current.movedIds;
                 setNodes((prev) => {
-                    const moved = prev.map((node) => {
-                        const initial = initialPositions.get(node.id);
-                        return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
-                    });
+                    const moved = moveWorkflowDragNodes(prev, initialPositions, dx, dy);
                     const movedContainsGroup = moved.some((node) => movedIds.has(node.id) && node.type === CanvasNodeType.Group);
-                    if (movedContainsGroup) return layoutAllElementGroups(moved);
+                    if (movedContainsGroup) return [...movedIds].some((id) => workflowByMemberRef.current.has(id)) ? moved : layoutAllElementGroups(moved);
                     const targetGroup = findGroupAtPosition(screenToCanvas(clientX, clientY), movedIds, moved);
-                    if (targetGroup) return layoutAllElementGroups(syncElementGroupOrders(snapNodesIntoGroup(movedIds, moved, targetGroup)));
+                    if (targetGroup && [...movedIds].every((id) => workflowByMemberRef.current.get(id)?.id === workflowByMemberRef.current.get(targetGroup.id)?.id) && !workflowByMemberRef.current.get(targetGroup.id)?.locked) return layoutAllElementGroups(syncElementGroupOrders(snapNodesIntoGroup(movedIds, moved, targetGroup)));
                     return layoutAllElementGroups(
                         syncElementGroupOrders(
                             moved.map((node) => {
@@ -1412,12 +1557,7 @@ function InfiniteCanvasPage() {
                 if (rafRef.current) cancelAnimationFrame(rafRef.current);
                 rafRef.current = requestAnimationFrame(() => {
                     setDropTargetGroupId(findGroupAtPosition(screenToCanvas(event.clientX, event.clientY), movedIds, nodesRef.current)?.id || null);
-                    setNodes((prev) =>
-                        prev.map((node) => {
-                            const initial = initialPositions.get(node.id);
-                            return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
-                        }),
-                    );
+                    setNodes((prev) => moveWorkflowDragNodes(prev, initialPositions, dx, dy));
                     rafRef.current = null;
                 });
                 return;
@@ -1435,6 +1575,21 @@ function InfiniteCanvasPage() {
 
     const handleGlobalPointerMove = useCallback(
         (event: PointerEvent) => {
+            const workflowDrag = workflowDragRef.current;
+            if (workflowDrag) {
+                const { group, nodes: positions } = workflowDrag;
+                const dx = (event.clientX - workflowDrag.x) / viewportRef.current.k;
+                const dy = (event.clientY - workflowDrag.y) / viewportRef.current.k;
+                if (!historyPausedRef.current && Math.hypot(event.clientX - workflowDrag.x, event.clientY - workflowDrag.y) < 3) return;
+                historyPausedRef.current = true;
+                setIsNodeDragging(true);
+                setWorkflowGroups((current) => current.map((item) => item.id === group.id ? { ...item, x: group.x + dx, y: group.y + dy } : item));
+                setNodesState((current) => current.map((node) => {
+                    const initial = positions.get(node.id);
+                    return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
+                }));
+                return;
+            }
             const currentSelection = selectionBoxRef.current;
             if (!currentSelection) return;
 
@@ -1494,8 +1649,14 @@ function InfiniteCanvasPage() {
     );
 
     useEffect(() => {
-        const handlePointerUp = (event: PointerEvent) => finishNodeDrag(event.clientX, event.clientY);
-        const cancelNodeDrag = () => finishNodeDrag();
+        const finishWorkflowDrag = () => {
+            if (!workflowDragRef.current) return;
+            workflowDragRef.current = null;
+            historyPausedRef.current = false;
+            setIsNodeDragging(false);
+        };
+        const handlePointerUp = (event: PointerEvent) => { finishWorkflowDrag(); finishNodeDrag(event.clientX, event.clientY); };
+        const cancelNodeDrag = () => { finishWorkflowDrag(); finishNodeDrag(); };
         window.addEventListener("mousemove", handleGlobalMouseMove);
         window.addEventListener("mouseup", handleGlobalMouseUp);
         window.addEventListener("pointerup", handlePointerUp);
@@ -1576,6 +1737,14 @@ function InfiniteCanvasPage() {
     const appendNodesToElementGroup = useCallback(
         (groupId: string, addedNodes: CanvasNodeData[]) => {
             if (!addedNodes.length) return;
+            const workflow = workflowByMemberRef.current.get(groupId);
+            if (workflow?.locked) {
+                message.info(t("canvas.workflow.unlockToAdd"));
+                return;
+            }
+            if (workflow) {
+                setWorkflowGroups((current) => current.map((group) => group.id === workflow.id ? { ...group, nodeIds: [...group.nodeIds, ...addedNodes.map((node) => node.id)] } : group));
+            }
             setNodes((prev) => {
                 const group = prev.find((node) => node.id === groupId && node.type === CanvasNodeType.Group);
                 if (!group) return prev;
@@ -1589,7 +1758,8 @@ function InfiniteCanvasPage() {
                           }
                         : node,
                 );
-                return layoutElementGroupMembers(withOrder, groupId);
+                const arranged = layoutElementGroupMembers(withOrder, groupId);
+                return workflow ? constrainWorkflowNodes(arranged, [{ ...workflow, nodeIds: addedNodes.map((node) => node.id) }]) : arranged;
             });
             setSelectedNodeIds(new Set(addedNodes.map((node) => node.id)));
             setSelectedConnectionId(null);
@@ -1786,6 +1956,13 @@ function InfiniteCanvasPage() {
 
             if (isModifierShortcut && key === "c" && window.getSelection()?.toString()) return;
 
+            if (isModifierShortcut && !event.altKey && key === "g") {
+                event.preventDefault();
+                if (event.shiftKey) ungroupWorkflow();
+                else createWorkflowGroup();
+                return;
+            }
+
             if (isModifierShortcut && !event.altKey && key === "z") {
                 event.preventDefault();
                 if (event.shiftKey) redoCanvas();
@@ -1830,6 +2007,7 @@ function InfiniteCanvasPage() {
             }
 
             if (event.key === "Escape") {
+                setSelectedWorkflowId(null);
                 setSelectedNodeIds(new Set());
                 setSelectedConnectionId(null);
                 setContextMenu(null);
@@ -1849,11 +2027,12 @@ function InfiniteCanvasPage() {
 
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [copySelectedNodes, deleteConnection, deleteNodes, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, undoCanvas]);
+    }, [copySelectedNodes, createWorkflowGroup, deleteConnection, deleteNodes, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, selectedConnectionId, setConnecting, undoCanvas, ungroupWorkflow]);
 
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
             event.stopPropagation();
+            if (workflowByMemberRef.current.get(nodeId)?.locked) return;
             setMouseWorld(screenToCanvas(event.clientX, event.clientY));
             setConnecting({ nodeId, handleType });
             connectionTargetNodeIdRef.current = null;
@@ -1864,6 +2043,7 @@ function InfiniteCanvasPage() {
     );
 
     const handleNodeResize = useCallback((nodeId: string, width: number, height: number, position?: Position) => {
+        if (workflowByMemberRef.current.get(nodeId)?.locked) return;
         setNodes((prev) => {
             const resized = prev.map((node) => (node.id === nodeId ? { ...node, width, height, position: position || node.position } : node));
             return prev.find((node) => node.id === nodeId)?.type === CanvasNodeType.Group ? layoutElementGroupMembers(resized, nodeId) : resized;
@@ -2139,7 +2319,6 @@ function InfiniteCanvasPage() {
             const source = { id: node.id, name: `${node.title || node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey };
             const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source]);
             setMaskEditNodeId(null);
-            setRunningNodeId(childId);
             setNodes((prev) => [
                 ...prev,
                 {
@@ -2169,7 +2348,6 @@ function InfiniteCanvasPage() {
                 setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
             } finally {
                 finishGenerationRequest(childId, controller);
-                setRunningNodeId(null);
             }
         },
         [effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, projectId, startGenerationRequest, t],
@@ -2216,7 +2394,6 @@ function InfiniteCanvasPage() {
                 { id: node.id, name: `${node.title || node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey },
             ]);
             setAngleNodeId(null);
-            setRunningNodeId(childId);
             setNodes((prev) => [
                 ...prev,
                 {
@@ -2250,7 +2427,6 @@ function InfiniteCanvasPage() {
                 setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
             } finally {
                 finishGenerationRequest(childId, controller);
-                setRunningNodeId(null);
             }
         },
         [effectiveConfig, finishGenerationRequest, openConfigDialog, projectId, startGenerationRequest, t],
@@ -2498,6 +2674,7 @@ function InfiniteCanvasPage() {
 
     const handleGenerateNode = useCallback(
         async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => {
+            if (generationRequestsRef.current.has(nodeId)) return;
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
@@ -2511,7 +2688,6 @@ function InfiniteCanvasPage() {
             if (sourceNode && builtinPanel?.writeBackToSelf && builtinPanel.mode === "image") {
                 const scene = prompt.trim();
                 if (!scene) return;
-                setRunningNodeId(nodeId);
                 const controller = startGenerationRequest(nodeId, nodeId, nodeId);
                 setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, prompt: scene, status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)));
                 try {
@@ -2526,10 +2702,13 @@ function InfiniteCanvasPage() {
                             ? [{ id: up.id, name: `${up.title || up.id}.png`, type: up.metadata.mimeType || "image/png", dataUrl: up.metadata.content, storageKey: up.metadata.storageKey }]
                             : [],
                     );
+                    updateGenerationProgress(nodeId, controller, { stage: "wait" });
                     const image = refs.length
                         ? await requestEdit({ ...generationConfig, count: "1" }, fullPrompt, refs, undefined, { signal: controller.signal }).then((items) => items[0])
                         : await requestGeneration({ ...generationConfig, count: "1" }, fullPrompt, { signal: controller.signal }).then((items) => items[0]);
+                    updateGenerationProgress(nodeId, controller, { stage: "save" });
                     const uploaded = await uploadImage(image.dataUrl);
+                    controller.signal.throwIfAborted();
                     setNodes((prev) =>
                         prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, ...imageMetadata(uploaded), prompt: scene, model: generationConfig.model, status: NODE_STATUS_SUCCESS, errorDetails: undefined } } : node)),
                     );
@@ -2583,27 +2762,38 @@ function InfiniteCanvasPage() {
                 if (!confirmed) return;
             }
 
-            setRunningNodeId(nodeId);
+            if (generationRequestsRef.current.has(nodeId)) return;
             const runController = startGenerationRequest(nodeId, nodeId, nodeId);
-            const generationContexts = await Promise.all(rawGenerationContexts.map(hydrateNodeGenerationContext));
-            const generationContext = generationContexts[0];
-            const effectivePrompt = generationContext.prompt.trim();
-            if (runController.signal.aborted) {
-                finishGenerationRequest(nodeId, runController);
-                setRunningNodeId(null);
-                return;
-            }
             const markSourceStatus = sourceNode?.type !== CanvasNodeType.Image && !editingTextNode;
-            if (!effectivePrompt && (mode === "text" || mode === "audio")) {
-                finishGenerationRequest(nodeId, runController);
-                setRunningNodeId(null);
-                return;
-            }
             let pendingChildIds: string[] = [];
-            if (markSourceStatus)
-                setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, ...(node.type === CanvasNodeType.Config ? {} : { prompt }), status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)));
+
+            const saveImageOverview = async (targetId: string, urls: string[], firstError: string) => {
+                updateGenerationProgress(targetId, runController, { stage: "save" });
+                try {
+                    const blob = await createImageOverview(urls);
+                    runController.signal.throwIfAborted();
+                    if (blob) {
+                        const overview = await uploadImage(blob);
+                        runController.signal.throwIfAborted();
+                        setNodes((prev) => prev.map((node) => (node.id === targetId ? { ...node, metadata: { ...node.metadata, ...imageMetadata(overview) } } : node)));
+                        return;
+                    }
+                } catch (error) {
+                    if (runController.signal.aborted) throw error;
+                    generationErrorMessage(error, { projectId, nodeId: targetId, model: generationConfig.model });
+                }
+                const errorDetails = urls.some(Boolean) ? t("canvas.generation.overviewFailed") : firstError || t("canvas.generation.overviewFailed");
+                setNodes((prev) => prev.map((node) => (node.id === targetId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } } : node)));
+            };
 
             try {
+                const generationContexts = await Promise.all(rawGenerationContexts.map(hydrateNodeGenerationContext));
+                const generationContext = generationContexts[0];
+                const effectivePrompt = generationContext.prompt.trim();
+                runController.signal.throwIfAborted();
+                if (!effectivePrompt && (mode === "text" || mode === "audio")) return;
+                if (markSourceStatus)
+                    setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, ...(node.type === CanvasNodeType.Config ? {} : { prompt }), status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)));
                 if (mode === "image" && shouldBatchGroups) {
                     const repeatCount = getGenerationCount(generationConfig.count);
                     const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
@@ -2655,7 +2845,7 @@ function InfiniteCanvasPage() {
                         return { repeatIndex, rootId, childIds, targetIds, position, contexts, nodes: [root, ...children], overviewUrls: new Array<string>(contexts.length) };
                     });
                     const tasks = rows.flatMap((row) => row.targetIds.map((targetId, index) => ({ targetId, context: row.contexts[index], row, imageIndex: index })));
-                    pendingChildIds = tasks.map((task) => task.targetId);
+                    pendingChildIds = rows.flatMap((row) => row.nodes.map((node) => node.id));
                     setNodes((prev) => [...prev, ...rows.flatMap((row) => row.nodes)]);
                     setConnections((prev) => [...prev, ...rows.flatMap((row) => [{ id: nanoid(), fromNodeId: nodeId, toNodeId: row.rootId }, ...row.childIds.map((childId) => ({ id: nanoid(), fromNodeId: row.rootId, toNodeId: childId }))])]);
                     setSelectedNodeIds(new Set([nodeId]));
@@ -2663,12 +2853,16 @@ function InfiniteCanvasPage() {
                     setDialogNodeId(nodeId);
 
                     tasks.forEach(({ targetId }) => startGenerationRequest(targetId, nodeId, nodeId, runController));
+                    rows.forEach(({ rootId }) => startGenerationRequest(rootId, nodeId, nodeId, runController));
+                    let completedTasks = 0;
+                    updateGenerationProgress(nodeId, runController, { stage: "wait", total: tasks.length, completed: 0 });
                     let hasSuccess = false;
                     let hasFailure = false;
                     let firstError = "";
                     await runBatchTasks(tasks, sequentialBatch, async ({ targetId, context, row, imageIndex }, taskIndex) => {
                         try {
                             const taskPrompt = context.prompt.trim();
+                            updateGenerationProgress(targetId, runController, { stage: "wait" });
                             const image = await runBatchRequestWithRetry(
                                 () =>
                                     context.referenceImages.length
@@ -2676,7 +2870,9 @@ function InfiniteCanvasPage() {
                                         : requestGeneration({ ...generationConfig, count: "1" }, taskPrompt, { signal: runController.signal }).then((items) => items[0]),
                                 runController.signal,
                             );
+                            updateGenerationProgress(targetId, runController, { stage: "save" });
                             const uploaded = await uploadImage(image.dataUrl);
+                            runController.signal.throwIfAborted();
                             row.overviewUrls[imageIndex] = uploaded.url;
                             const imageSize = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
                             setNodes((prev) =>
@@ -2700,20 +2896,14 @@ function InfiniteCanvasPage() {
                             setNodes((prev) => prev.map((node) => (node.id === targetId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } } : node)));
                         } finally {
                             finishGenerationRequest(targetId, runController);
+                            completedTasks += 1;
+                            updateGenerationProgress(nodeId, runController, { completed: completedTasks });
                             if (sequentialBatch && taskIndex < tasks.length - 1 && !runController.signal.aborted) await waitForBatchDelay(900, runController.signal);
                         }
                     });
-                    await Promise.all(
-                        rows.map(async (row) => {
-                            const overviewBlob = await createImageOverview(row.overviewUrls);
-                            if (!overviewBlob) {
-                                setNodes((prev) => prev.map((node) => (node.id === row.rootId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails: firstError || "全部生成失败，请查看失败节点或诊断日志" } } : node)));
-                                return;
-                            }
-                            const overview = await uploadImage(overviewBlob);
-                            setNodes((prev) => prev.map((node) => (node.id === row.rootId ? { ...node, metadata: { ...node.metadata, ...imageMetadata(overview) } } : node)));
-                        }),
-                    );
+                    updateGenerationProgress(nodeId, runController, { stage: "save" });
+                    runController.signal.throwIfAborted();
+                    await Promise.all(rows.map((row) => saveImageOverview(row.rootId, row.overviewUrls, firstError)));
                     setNodes((prev) => rows.reduce((current, row) => alignNodeRow(current, [row.rootId, ...row.targetIds], row.position, rowGap), prev));
                     if (runController.signal.aborted) return;
                     if (hasFailure) message.error(hasSuccess ? "部分生成失败，请查看失败节点或诊断日志" : firstError || "生成失败，请查看诊断日志");
@@ -2821,6 +3011,9 @@ function InfiniteCanvasPage() {
 
                     const controller = runController;
                     targetIds.forEach((targetId) => startGenerationRequest(targetId, nodeId, nodeId, controller));
+                    if (count > 1) startGenerationRequest(rootId, nodeId, nodeId, controller);
+                    let completedTasks = 0;
+                    updateGenerationProgress(nodeId, controller, { stage: "wait", ...(count > 1 ? { total: count, completed: 0 } : {}) });
                     let hasSuccess = false;
                     let hasFailure = false;
                     let firstError = "";
@@ -2832,6 +3025,7 @@ function InfiniteCanvasPage() {
                             try {
                                 const taskReferences = sourceReference.length ? sourceReference : context.referenceImages;
                                 const taskPrompt = context.prompt.trim();
+                                updateGenerationProgress(targetId, controller, { stage: "wait" });
                                 const image = await runBatchRequestWithRetry(
                                     () =>
                                         taskReferences.length
@@ -2839,7 +3033,10 @@ function InfiniteCanvasPage() {
                                             : requestGeneration({ ...generationConfig, count: "1" }, taskPrompt, { signal: controller.signal }).then((items) => items[0]),
                                     controller.signal,
                                 );
+                                updateGenerationProgress(targetId, controller, { stage: "save" });
+                                if (count === 1) updateGenerationProgress(nodeId, controller, { stage: "save" });
                                 const uploaded = await uploadImage(image.dataUrl);
+                                controller.signal.throwIfAborted();
                                 if (count > 1) overviewUrls[taskIndex] = uploaded.url;
                                 const imageSize = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
                                 setNodes((prev) => {
@@ -2856,7 +3053,6 @@ function InfiniteCanvasPage() {
                                     });
                                 });
                                 hasSuccess = true;
-                                if (isConfigNode) setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS, errorDetails: undefined } } : node)));
                                 return true;
                             } catch (error) {
                                 if (isGenerationCanceled(error)) return false;
@@ -2865,18 +3061,18 @@ function InfiniteCanvasPage() {
                                 hasFailure = true;
                                 setNodes((prev) => prev.map((node) => (node.id === targetId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } } : node)));
                             } finally {
-                                finishGenerationRequest(targetId, controller);
+                                if (targetId !== nodeId) finishGenerationRequest(targetId, controller);
+                                completedTasks += 1;
+                                updateGenerationProgress(nodeId, controller, { completed: completedTasks });
                                 if (sequentialBatch && taskIndex < targetIds.length - 1 && !controller.signal.aborted) await waitForBatchDelay(900, controller.signal);
                             }
                             return false;
                         },
                     );
                     if (count > 1) {
-                        const overviewBlob = await createImageOverview(overviewUrls);
-                        if (overviewBlob) {
-                            const overview = await uploadImage(overviewBlob);
-                            setNodes((prev) => prev.map((node) => (node.id === rootId ? { ...node, metadata: { ...node.metadata, ...imageMetadata(overview) } } : node)));
-                        }
+                        controller.signal.throwIfAborted();
+                        updateGenerationProgress(nodeId, controller, { stage: "save" });
+                        await saveImageOverview(rootId, overviewUrls, firstError);
                         setNodes((prev) => alignNodeRow(prev, [rootId, ...childIds], rootNode.position, rowGap));
                     }
                     if (controller.signal.aborted) {
@@ -2890,11 +3086,7 @@ function InfiniteCanvasPage() {
                         prev.map((node) =>
                             node.id === nodeId && (isConfigNode || sourceNode?.type === CanvasNodeType.Group)
                                 ? { ...node, metadata: { ...node.metadata, status: hasSuccess ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: hasSuccess ? undefined : firstError || "生成失败，请查看诊断日志" } }
-                                : node.id === nodeId && isEmptyImageNode
-                                  ? { ...node, metadata: { ...node.metadata, status: hasSuccess ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: hasSuccess ? undefined : firstError || "生成失败，请查看诊断日志" } }
-                                  : node.id === rootId && !hasSuccess && !targetIds.includes(node.id)
-                                    ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails: firstError || "全部生成失败，请查看失败节点或诊断日志" } }
-                                    : node,
+                                : node,
                         ),
                     );
                     return;
@@ -3089,11 +3281,10 @@ function InfiniteCanvasPage() {
                     prev.map((node) => (node.id === nodeId || pendingChildIds.includes(node.id) ? (node.id === nodeId && !markSourceStatus ? node : { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } }) : node)),
                 );
             } finally {
-                finishGenerationRequest(nodeId, runController);
-                setRunningNodeId(null);
+                finishGenerationRun(runController);
             }
         },
-        [effectiveConfig, finishGenerationRequest, isAiConfigReady, message, modal, openConfigDialog, projectId, startGenerationRequest, t],
+        [effectiveConfig, finishGenerationRequest, finishGenerationRun, isAiConfigReady, message, modal, openConfigDialog, projectId, startGenerationRequest, t, updateGenerationProgress],
     );
     useEffect(() => {
         generateNodeRef.current = handleGenerateNode;
@@ -3140,7 +3331,6 @@ function InfiniteCanvasPage() {
             }
             const retryImages = retryReferenceImages || [];
 
-            setRunningNodeId(node.id);
             setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } } : item)));
             const controller = startGenerationRequest(node.id, sourceNode.id, node.id);
 
@@ -3194,10 +3384,13 @@ function InfiniteCanvasPage() {
                     return;
                 }
 
+                updateGenerationProgress(node.id, controller, { stage: "wait" });
                 const image = useReferenceImages
                     ? await requestEdit(generationConfig, prompt, retryImages, undefined, { signal: controller.signal }).then((items) => items[0])
                     : await requestGeneration(generationConfig, prompt, { signal: controller.signal }).then((items) => items[0]);
+                updateGenerationProgress(node.id, controller, { stage: "save" });
                 const uploadedImage = await uploadImage(image.dataUrl);
+                controller.signal.throwIfAborted();
                 const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
                 const imageSize = fitNodeSize(uploadedImage.width, uploadedImage.height, imageConfig.width, imageConfig.height);
                 const generationMetadata = savedImageMetadata?.generationType
@@ -3232,7 +3425,6 @@ function InfiniteCanvasPage() {
                 setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
             } finally {
                 finishGenerationRequest(node.id, controller);
-                setRunningNodeId(null);
             }
         },
         [effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, projectId, startGenerationRequest, t],
@@ -3261,7 +3453,7 @@ function InfiniteCanvasPage() {
             const nextConnections = [...connectionsRef.current, connection];
             nodesRef.current = nextNodes;
             connectionsRef.current = nextConnections;
-            setNodes(nextNodes);
+            setNodes(() => nextNodes);
             setConnections(nextConnections);
             setSelectedNodeIds(new Set([configNode.id]));
             setSelectedConnectionId(null);
@@ -3382,7 +3574,7 @@ function InfiniteCanvasPage() {
                     footer={
                         <CanvasElementGroupControls
                             node={panelNode}
-                            isRunning={runningNodeId === panelNode.id}
+                            isRunning={runningNodeIds.has(panelNode.id)}
                             canGenerate={Boolean((panelNode.metadata?.composerContent ?? panelNode.metadata?.prompt ?? "").trim())}
                             onConfigChange={handleConfigNodeChange}
                             onGenerate={handleGenerateNode}
@@ -3393,7 +3585,7 @@ function InfiniteCanvasPage() {
             ) : (
                 <CanvasNodePromptPanel
                     node={panelNode}
-                    isRunning={runningNodeId === panelNode.id}
+                    isRunning={runningNodeIds.has(panelNode.id)}
                     mentionReferences={mentionReferencesByNodeId.get(panelNode.id) || EMPTY_REFERENCES}
                     onPromptChange={handleNodePromptChange}
                     onConfigChange={handleConfigNodeChange}
@@ -3406,7 +3598,7 @@ function InfiniteCanvasPage() {
                     }}
                 />
             ),
-        [configInputsById, confirmStopGeneration, generationGroupsById, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, mentionReferencesByNodeId, renderPluginPanel, runningNodeId],
+        [configInputsById, confirmStopGeneration, generationGroupsById, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, mentionReferencesByNodeId, renderPluginPanel, runningNodeIds],
     );
 
     const renderNodeContentPanel = useCallback(
@@ -3418,7 +3610,7 @@ function InfiniteCanvasPage() {
             return (
                 <CanvasConfigNodePanel
                     node={contentNode}
-                    isRunning={runningNodeId === contentNode.id}
+                    isRunning={runningNodeIds.has(contentNode.id)}
                     inputSummary={getInputSummary(configInputsById.get(contentNode.id) || [])}
                     groupCount={groups.length}
                     batchTaskCount={batchTaskCount}
@@ -3432,7 +3624,7 @@ function InfiniteCanvasPage() {
                 />
             );
         },
-        [configInputsById, confirmStopGeneration, effectiveConfig, generationGroupsById, handleConfigNodeChange, handleGenerateNode, runningNodeId],
+        [configInputsById, confirmStopGeneration, effectiveConfig, generationGroupsById, handleConfigNodeChange, handleGenerateNode, runningNodeIds],
     );
 
     if (!projectLoaded) return <CanvasRefreshShell />;
@@ -3482,6 +3674,7 @@ function InfiniteCanvasPage() {
                     onContextMenu={preventCanvasContextMenu}
                     onDrop={handleDrop}
                 >
+                    {workflowGroups.map((group) => <CanvasWorkflowGroup key={group.id} group={group} selected={group.id === selectedWorkflowId} scale={viewport.k} onUpdate={(patch) => updateWorkflowGroup(group.id, patch)} onResize={setIsNodeResizing} />)}
                     <svg className="absolute left-0 top-0 h-[10000px] w-[10000px] overflow-visible" style={{ pointerEvents: "none", transform: "translateZ(0)", zIndex: 0 }}>
                         {visibleConnections.map((connection) => {
                                 const from = nodeById.get(connection.fromNodeId);
@@ -3515,6 +3708,7 @@ function InfiniteCanvasPage() {
                         <CanvasNode
                             key={node.id}
                             data={node}
+                            workflowLocked={workflowByMember.get(node.id)?.locked}
                             scale={viewport.k}
                             isSelected={selectedNodeIds.has(node.id)}
                             isRelated={relatedHighlight.nodeIds.has(node.id)}
@@ -3611,12 +3805,15 @@ function InfiniteCanvasPage() {
                 />
 
                 <CanvasMultiSelectionToolbar
-                    nodes={isNodeDragging || isNodeResizing || selectionBox || nodeImageSettingsOpen ? [] : selectedMediaNodes}
+                    nodes={isNodeDragging || isNodeResizing || selectionBox || nodeImageSettingsOpen || selectedWorkflow ? [] : nodes.filter((node) => selectedNodeIds.has(node.id))}
+                    hasMedia={selectedMediaNodes.length >= 2}
+                    onGroup={createWorkflowGroup}
                     viewport={viewport}
                     downloading={selectedMediaDownloading}
                     onDownload={() => void downloadSelectedMedia()}
                     onDuplicate={duplicateSelectedMedia}
                 />
+                {selectedWorkflow && !isNodeDragging && !isNodeResizing ? <CanvasWorkflowGroupToolbar group={selectedWorkflow} viewport={viewport} onUpdate={(patch) => updateWorkflowGroup(selectedWorkflow.id, patch)} onCopy={() => duplicateWorkflowGroup(selectedWorkflow)} onUngroup={ungroupWorkflow} /> : null}
 
                 <CanvasToolbar
                     selectedCount={selectedNodeIds.size}

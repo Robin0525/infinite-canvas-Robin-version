@@ -10,6 +10,9 @@ description: Major features available in the current project
 - Create, rename, duplicate, delete, import, and export canvas projects.
 - Persist projects in the browser and optionally synchronize them with WebDAV.
 - Keep viewport, background, nodes, connections, and assistant sessions with each project.
+- Browse nested folders in a resizable tree with expand/collapse controls and counts for each folder's direct contents.
+- Use the recycle bin from the main navigation to restore deleted canvases or permanently remove them.
+- On Windows, optionally save importable workflow ZIP backups with media to a local folder that mirrors the canvas library hierarchy. The live canvas library still uses local application storage.
 
 ## Infinite canvas
 
@@ -24,6 +27,7 @@ description: Major features available in the current project
 - Generate or rewrite text, create images, edit images from references, and create videos.
 - Preserve original image ratios by default and organize batch results as connected nodes.
 - Record prompts, models, dimensions, quality, and references on generated nodes for retries.
+- Group selected nodes with `Ctrl+G` to move and organize a workflow as a unit. Workflow groups support locked and free modes, resizing, renaming, color changes, and duplication with internal edges. Ungroup with `Ctrl+Shift+G`.
 
 ## AI generation
 
@@ -31,6 +35,7 @@ description: Major features available in the current project
 - Configure multiple channels, fetch or enter model names, and choose default text, image, and video models.
 - Support image count, aspect ratio, quality, transparent backgrounds, reasoning effort, and custom invocation scripts.
 - Support OpenAI-style video endpoints and Volcengine Ark generation tasks.
+- Track each canvas image task separately with stage and wait time indicators. Batch progress reports completed items out of the total.
 
 ## Canvas Agent
 

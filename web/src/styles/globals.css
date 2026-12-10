@@ -140,6 +140,16 @@
     }
 }
 
+.app-nav-action {
+    color: var(--ant-color-link, inherit);
+}
+.app-nav-action:hover {
+    color: var(--ant-color-link-hover, inherit);
+}
+.app-nav-action:active {
+    color: var(--ant-color-link-active, inherit);
+}
+
 @layer utilities {
     .ai-title-aurora {
         background: linear-gradient(90deg, #111827 0%, #111827 36%, #6b7280 54%, #111827 72%, #111827 100%);

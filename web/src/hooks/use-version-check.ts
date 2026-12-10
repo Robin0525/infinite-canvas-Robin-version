@@ -66,9 +66,11 @@ export function useVersionCheck() {
     const [latestInstaller, setLatestInstaller] = useState<UpdateInstallerAsset | null>(null);
     const [checking, setChecking] = useState(false);
     const [open, setOpen] = useState(false);
-    const hasNewVersion = isNewerVersion(latestVersion, currentVersion);
+    const beta = currentVersion.includes("-beta");
+    const hasNewVersion = !beta && isNewerVersion(latestVersion, currentVersion);
 
     const checkLatestVersion = useCallback(async () => {
+        if (beta) return false;
         try {
             const [latest] = await fetchReleases();
             if (!latest) return false;
@@ -78,10 +80,14 @@ export function useVersionCheck() {
         } catch {
             return false;
         }
-    }, [currentVersion]);
+    }, [beta]);
 
     const checkLatestRelease = useCallback(
         async (showMessage = false) => {
+            if (beta) {
+                setReleases(localReleases);
+                return true;
+            }
             setChecking(true);
             try {
                 const releases = await fetchReleases();
@@ -101,7 +107,7 @@ export function useVersionCheck() {
                 setChecking(false);
             }
         },
-        [currentVersion, localReleases, message, t],
+        [beta, currentVersion, localReleases, message, t],
     );
 
     useEffect(() => {

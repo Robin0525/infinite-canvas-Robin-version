@@ -9,7 +9,7 @@ function isDesktopApp() {
 
 export type StreamDownloadProgress = { phase: "stream" | "finalize"; completed: number; total: number };
 
-export async function downloadZipStream(stream: ReadableStream<Uint8Array>, filename: string, estimatedTotal: number, onProgress?: (progress: StreamDownloadProgress) => void) {
+export async function downloadZipStream(stream: ReadableStream<Uint8Array>, filename: string, estimatedTotal: number, onProgress?: (progress: StreamDownloadProgress) => void, library?: { root: string; path: string[] }) {
     const desktop = isDesktopApp();
     const reader = stream.getReader();
     const browserChunks: Uint8Array[] = [];
@@ -18,7 +18,9 @@ export async function downloadZipStream(stream: ReadableStream<Uint8Array>, file
     try {
         if (desktop) {
             const { invoke } = await import("@tauri-apps/api/core");
-            sessionId = await invoke<string | null>("begin_export_download", { filename });
+            sessionId = library
+                ? await invoke<string>("begin_canvas_library_export", library)
+                : await invoke<string | null>("begin_export_download", { filename });
             if (!sessionId) {
                 await reader.cancel();
                 return false;
@@ -54,6 +56,7 @@ export async function downloadZipStream(stream: ReadableStream<Uint8Array>, file
             const { invoke } = await import("@tauri-apps/api/core");
             await invoke("cancel_export_download", { id: sessionId }).catch(() => undefined);
         }
+        await reader.cancel().catch(() => undefined);
         throw error;
     } finally {
         reader.releaseLock();

@@ -2,7 +2,7 @@
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::{distributions::Alphanumeric, Rng};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -66,9 +66,149 @@ fn append_export_download(sessions: State<ExportDownloadSessions>, id: String, c
 #[tauri::command]
 fn finish_export_download(sessions: State<ExportDownloadSessions>, id: String) -> Result<(), String> {
     let (temp, target) = sessions.0.lock().map_err(|error| error.to_string())?.remove(&id).ok_or("Export session not found")?;
-    let result = std::fs::copy(&temp, target).map(|_| ()).map_err(|error| error.to_string());
+    let result = if temp.parent() == target.parent() {
+        std::fs::rename(&temp, target)
+    } else {
+        std::fs::copy(&temp, target).map(|_| ())
+    }.map_err(|error| error.to_string());
     let _ = std::fs::remove_file(temp);
     result
+}
+
+const LIBRARY_MANIFEST: &str = ".robin-library.json";
+
+#[derive(Default, Deserialize, Serialize)]
+struct LibraryManifest {
+    folders: Vec<Vec<String>>,
+    files: Vec<LibraryEntry>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct LibraryEntry {
+    path: Vec<String>,
+    stamp: String,
+}
+
+#[tauri::command]
+async fn choose_canvas_library_directory(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let Some(selection) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
+    let parent = selection.as_path().ok_or("请选择本地文件夹")?;
+    for index in 1.. {
+        let name = if index == 1 { "Infinite Canvas Robin Version".into() } else { format!("Infinite Canvas Robin Version ({index})") };
+        let root = parent.join(name);
+        match std::fs::create_dir(&root) {
+            Ok(()) => {
+                std::fs::write(root.join(LIBRARY_MANIFEST), r#"{"folders":[],"files":[]}"#).map_err(|error| error.to_string())?;
+                let root = root.to_string_lossy().into_owned();
+                let config = app.path().app_local_data_dir().map_err(|error| error.to_string())?;
+                std::fs::create_dir_all(&config).map_err(|error| error.to_string())?;
+                std::fs::write(config.join("canvas-library-directory.txt"), &root).map_err(|error| error.to_string())?;
+                return Ok(Some(root));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    unreachable!()
+}
+
+fn library_root(app: &tauri::AppHandle, root: &str) -> Result<PathBuf, String> {
+    let config = app.path().app_local_data_dir().map_err(|error| error.to_string())?;
+    let authorized = std::fs::read_to_string(config.join("canvas-library-directory.txt")).map_err(|error| error.to_string())?;
+    if authorized != root { return Err("请重新选择画布本地目录".into()); }
+    let root = std::fs::canonicalize(root).map_err(|error| error.to_string())?;
+    if !root.join(LIBRARY_MANIFEST).is_file() { return Err("找不到画布目录的索引文件".into()); }
+    Ok(root)
+}
+
+fn library_path(root: &std::path::Path, segments: &[String], create_dirs: bool) -> Result<PathBuf, String> {
+    if segments.is_empty() || segments.len() > 64 { return Err("画布路径无效".into()); }
+    let mut path = root.to_path_buf();
+    for segment in segments {
+        if segment.is_empty() || segment.ends_with(['.', ' ']) || segment.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c)) {
+            return Err("画布路径无效".into());
+        }
+        path.push(segment);
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {
+                let resolved = std::fs::canonicalize(&path).map_err(|error| error.to_string())?;
+                if resolved != path { return Err("画布目录中存在重定向路径".into()); }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if create_dirs { std::fs::create_dir(&path).map_err(|error| error.to_string())?; }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(path)
+}
+
+fn library_file(root: &std::path::Path, segments: &[String], create_dirs: bool) -> Result<PathBuf, String> {
+    let (filename, parents) = segments.split_last().ok_or("画布路径无效")?;
+    if !filename.ends_with(".zip") { return Err("画布备份必须是 ZIP 文件".into()); }
+    if create_dirs && !parents.is_empty() { library_path(root, parents, true)?; }
+    library_path(root, segments, false)
+}
+
+#[tauri::command]
+fn read_canvas_library_manifest(app: tauri::AppHandle, root: String) -> Result<LibraryManifest, String> {
+    let root = library_root(&app, &root)?;
+    let json = std::fs::read(root.join(LIBRARY_MANIFEST)).map_err(|error| error.to_string())?;
+    let mut manifest: LibraryManifest = serde_json::from_slice(&json).map_err(|error| error.to_string())?;
+    manifest.files.retain(|file| library_file(&root, &file.path, false).is_ok_and(|path| path.is_file()));
+    Ok(manifest)
+}
+
+#[tauri::command]
+fn begin_canvas_library_export(app: tauri::AppHandle, sessions: State<ExportDownloadSessions>, root: String, path: Vec<String>) -> Result<String, String> {
+    let root = library_root(&app, &root)?;
+    let target = library_file(&root, &path, true)?;
+    let id: String = rand::thread_rng().sample_iter(&Alphanumeric).take(32).map(char::from).collect();
+    let temp = target.with_file_name(format!(".canvas-{id}.tmp"));
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|error| error.to_string())?;
+    sessions.0.lock().map_err(|error| error.to_string())?.insert(id.clone(), (temp, target));
+    Ok(id)
+}
+
+#[tauri::command]
+fn commit_canvas_library_manifest(app: tauri::AppHandle, root: String, manifest: LibraryManifest) -> Result<(), String> {
+    let previous = read_canvas_library_manifest(app.clone(), root.clone())?;
+    let root = library_root(&app, &root)?;
+    for folder in &manifest.folders { library_path(&root, folder, true)?; }
+    for file in &manifest.files {
+        if !library_file(&root, &file.path, false)?.is_file() { return Err("工作流备份尚未保存".into()); }
+    }
+    let current_files: std::collections::HashSet<_> = manifest.files.iter().map(|file| file.path.join("/").to_lowercase()).collect();
+    let current_folders: std::collections::HashSet<_> = manifest.folders.iter().map(|path| path.join("/").to_lowercase()).collect();
+    let temp = root.join(".robin-library.tmp");
+    let bytes = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
+    if std::fs::symlink_metadata(&temp).is_ok() { std::fs::remove_file(&temp).map_err(|error| error.to_string())?; }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)
+        .and_then(|mut file| file.write_all(&bytes)).map_err(|error| error.to_string())?;
+    std::fs::rename(&temp, root.join(LIBRARY_MANIFEST)).map_err(|error| error.to_string())?;
+    for file in previous.files {
+        if !current_files.contains(&file.path.join("/").to_lowercase()) {
+            if let Ok(path) = library_file(&root, &file.path, false) { let _ = std::fs::remove_file(path); }
+        }
+    }
+    let mut folders = previous.folders;
+    folders.sort_unstable_by_key(|folder| std::cmp::Reverse(folder.len()));
+    for folder in folders {
+        if !current_folders.contains(&folder.join("/").to_lowercase()) {
+            if let Ok(path) = library_path(&root, &folder, false) { let _ = std::fs::remove_dir(path); }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn reset_canvas_library_directory(app: tauri::AppHandle) -> Result<(), String> {
+    let config = app.path().app_local_data_dir().map_err(|error| error.to_string())?;
+    match std::fs::remove_file(config.join("canvas-library-directory.txt")) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -316,6 +456,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             save_download,
             begin_export_download,
+            choose_canvas_library_directory,
+            reset_canvas_library_directory,
+            read_canvas_library_manifest,
+            begin_canvas_library_export,
+            commit_canvas_library_manifest,
             append_export_download,
             finish_export_download,
             cancel_export_download,

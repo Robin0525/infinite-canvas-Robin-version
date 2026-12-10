@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { Image as ImageIcon, LoaderCircle, MessageSquare, Music2, Play, Settings2, Square, Video } from "lucide-react";
+import { Image as ImageIcon, MessageSquare, Music2, Play, Settings2, Square, Video } from "lucide-react";
 import { Button, Segmented, Switch } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -24,6 +24,8 @@ type CanvasConfigNodePanelProps = {
     onStop: (nodeId: string) => void;
     onComposerToggle: () => void;
 };
+
+import { CanvasGenerationProgress } from "./canvas-generation-progress";
 
 export function CanvasConfigNodePanel({ node, isRunning, inputSummary, groupCount = 0, batchTaskCount = 0, onConfigChange, onGenerate, onStop, onComposerToggle }: CanvasConfigNodePanelProps) {
     const { t } = useTranslation();
@@ -162,6 +164,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, groupCoun
                 )}
             </div>
 
+            {isRunning && <CanvasGenerationProgress nodeId={node.id} />}
             <Button
                 type="primary"
                 className="mt-auto !h-9 !w-full !cursor-pointer !rounded-lg"
@@ -173,7 +176,6 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, groupCoun
                 <span className="inline-flex items-center gap-1.5">
                     {isRunning ? (
                         <>
-                            <LoaderCircle className="size-4 animate-spin" />
                             <Square className="size-3.5 fill-current" />
                             <span>{t("canvas.configNode.stop")}</span>
                         </>

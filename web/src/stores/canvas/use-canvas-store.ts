@@ -5,7 +5,7 @@ import { nanoid } from "nanoid";
 import i18n from "@/i18n";
 import { localForageStorage } from "@/lib/localforage-storage";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
+import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, CanvasWorkflowGroup, ViewportTransform } from "@/types/canvas";
 
 export type CanvasProject = {
     id: string;
@@ -14,6 +14,7 @@ export type CanvasProject = {
     createdAt: string;
     updatedAt: string;
     nodes: CanvasNodeData[];
+    workflowGroups?: CanvasWorkflowGroup[];
     connections: CanvasConnection[];
     chatSessions: CanvasAssistantSession[];
     activeChatId: string | null;
@@ -54,7 +55,7 @@ type CanvasStore = {
     duplicateFolder: (id: string, title: string, parentId?: string) => string | null;
     moveFolder: (id: string, parentId?: string) => boolean;
     deleteFolders: (ids: string[]) => void;
-    updateProject: (id: string, patch: Partial<Pick<CanvasProject, "nodes" | "connections" | "chatSessions" | "activeChatId" | "backgroundMode" | "showImageInfo" | "viewport">>) => void;
+    updateProject: (id: string, patch: Partial<Pick<CanvasProject, "nodes" | "workflowGroups" | "connections" | "chatSessions" | "activeChatId" | "backgroundMode" | "showImageInfo" | "viewport">>) => void;
 };
 
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
@@ -131,6 +132,7 @@ export const useCanvasStore = create<CanvasStore>()(
                     createdAt: source.createdAt || now,
                     updatedAt: now,
                     nodes: source.nodes || [],
+                    workflowGroups: source.workflowGroups,
                     connections: source.connections || [],
                     chatSessions: source.chatSessions || [],
                     activeChatId: source.activeChatId || null,

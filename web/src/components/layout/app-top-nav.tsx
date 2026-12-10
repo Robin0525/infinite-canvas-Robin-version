@@ -1,4 +1,4 @@
-import { Bot, Menu } from "lucide-react";
+import { Bot, Menu, Trash2 } from "lucide-react";
 import { Button, Tooltip } from "antd";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,8 @@ import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-
 import { AppConfigModal } from "@/components/layout/app-config-modal";
 import { MobileNavDrawer } from "@/components/layout/mobile-nav-drawer";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
+import { CanvasRecycleBin } from "@/components/canvas/canvas-recycle-bin";
+import { APP_VERSION } from "@/constant/env";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { useAgentStore } from "@/stores/use-agent-store";
@@ -16,6 +18,7 @@ export function AppTopNav() {
     const { i18n, t } = useTranslation();
     const { pathname } = useLocation();
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
+    const [recycleBinOpen, setRecycleBinOpen] = useState(false);
     const autoConnectRef = useRef(false);
     const agentToken = useAgentStore((state) => state.token);
     const agentEnabled = useAgentStore((state) => state.enabled);
@@ -27,7 +30,7 @@ export function AppTopNav() {
     const slug = pathname.split("/").filter(Boolean)[0];
     const activeToolSlug = navigationTools.some((tool) => tool.slug === slug) ? (slug as NavigationToolSlug) : undefined;
     const brandTitle = i18n.resolvedLanguage?.startsWith("en") ? "Infinite Canvas" : "无限画布";
-    const windowTitle = `${brandTitle} Robin Version`;
+    const windowTitle = `${brandTitle} Robin Version${APP_VERSION.includes("-beta") ? " Beta" : ""}`;
 
     useEffect(() => {
         if (!("__TAURI_INTERNALS__" in window)) return;
@@ -87,6 +90,10 @@ export function AppTopNav() {
                                         </Link>
                                     );
                                 })}
+                                <button type="button" className="app-nav-action flex h-14 shrink-0 items-center gap-2 text-sm leading-6 transition" onClick={() => setRecycleBinOpen(true)}>
+                                    <Trash2 className="size-4" aria-hidden="true" />
+                                    <span>{t("canvas.recycleBinTitle")}</span>
+                                </button>
                             </nav>
                         </div>
 
@@ -100,7 +107,8 @@ export function AppTopNav() {
                 </header>
             ) : null}
 
-            <MobileNavDrawer open={mobileNavOpen} activeToolSlug={activeToolSlug} onClose={() => setMobileNavOpen(false)} />
+            <MobileNavDrawer open={mobileNavOpen} activeToolSlug={activeToolSlug} onClose={() => setMobileNavOpen(false)} onOpenRecycleBin={() => setRecycleBinOpen(true)} />
+            <CanvasRecycleBin open={recycleBinOpen} onClose={() => setRecycleBinOpen(false)} />
             <AppConfigModal />
         </>
     );

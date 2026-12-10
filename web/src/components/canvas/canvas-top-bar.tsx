@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CanvasRecycleBin } from "./canvas-recycle-bin";
 import { Bot, Download, Images, Menu, PanelLeftClose, PanelLeftOpen, Plus, Redo2, Trash2, Undo2, Upload } from "lucide-react";
 import { Button, Dropdown, Modal, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
@@ -56,6 +57,7 @@ export function CanvasTopBar({
     const theme = canvasThemes[colorTheme];
     const titleRef = useRef<HTMLDivElement>(null);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
+    const [recycleBinOpen, setRecycleBinOpen] = useState(false);
     const sidePanelOpen = useCanvasSidePanelStore((state) => state.panelOpen);
     const toggleSidePanel = useCanvasSidePanelStore((state) => state.togglePanel);
 
@@ -88,6 +90,7 @@ export function CanvasTopBar({
                         menu={{
                             items: [
                                 { key: "projects", icon: <Images className="size-4" />, label: t("canvas.projects"), onClick: onProjects },
+                                { key: "recycle", label: t("canvas.recycleBinTitle"), onClick: () => setRecycleBinOpen(true) },
                                 { type: "divider" },
                                 { key: "new", icon: <Plus className="size-4" />, label: t("canvas.create"), onClick: onCreateProject },
                                 { type: "divider" },
@@ -148,6 +151,7 @@ export function CanvasTopBar({
                     </Button>
                 </div>
             </div>
+            <CanvasRecycleBin open={recycleBinOpen} onClose={() => setRecycleBinOpen(false)} />
             <Modal title={t("canvas.shortcuts")} open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)} footer={null} centered>
                 <div className="space-y-2 border-t pt-4 text-sm" style={{ borderColor: theme.node.stroke }}>
                     <Shortcut keys={["Space", t("canvas.shortcut.drag")]} value={t("canvas.shortcut.dragCanvas")} />
@@ -157,6 +161,8 @@ export function CanvasTopBar({
                     <Shortcut keys={["Shift / Cmd", t("canvas.shortcut.click")]} value={t("canvas.shortcut.addSelection")} />
                     <Shortcut keys={["Ctrl / Cmd", "A"]} value={t("canvas.shortcut.selectAll")} />
                     <Shortcut keys={["Ctrl / Cmd", "C / V"]} value={t("canvas.shortcut.copyPaste")} />
+                    <Shortcut keys={["Ctrl", "G"]} value={t("canvas.workflow.group")} />
+                    <Shortcut keys={["Ctrl", "Shift", "G"]} value={t("canvas.workflow.ungroup")} />
                     <Shortcut keys={["Ctrl / Cmd", "Z"]} value={t("canvas.undo")} />
                     <Shortcut keys={["Ctrl / Cmd", "Shift", "Z"]} value={t("canvas.redo")} />
                     <Shortcut keys={["Ctrl / Cmd", "Y"]} value={t("canvas.redo")} />

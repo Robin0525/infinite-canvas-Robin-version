@@ -136,7 +136,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
 
     const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
         const target = event.target instanceof Element ? event.target : null;
-        if (target?.closest("[data-canvas-no-zoom],[data-node-id],[data-connection-id]")) return;
+        if (target?.closest("[data-canvas-no-zoom],[data-node-id],[data-connection-id],[data-workflow-group-id]")) return;
         onCanvasDoubleClick?.(event);
     };
 

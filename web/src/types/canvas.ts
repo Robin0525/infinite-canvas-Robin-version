@@ -3,6 +3,18 @@ export type Position = {
     y: number;
 };
 
+export type CanvasWorkflowGroup = {
+    id: string;
+    title: string;
+    nodeIds: string[];
+    locked: boolean;
+    color: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+};
+
 export type ViewportTransform = {
     x: number;
     y: number;

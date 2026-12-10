@@ -1,4 +1,5 @@
 import { Drawer } from "antd";
+import { Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
@@ -9,9 +10,10 @@ type MobileNavDrawerProps = {
     open: boolean;
     activeToolSlug?: NavigationToolSlug;
     onClose: () => void;
+    onOpenRecycleBin: () => void;
 };
 
-export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDrawerProps) {
+export function MobileNavDrawer({ open, activeToolSlug, onClose, onOpenRecycleBin }: MobileNavDrawerProps) {
     const { t } = useTranslation();
 
     return (
@@ -35,6 +37,10 @@ export function MobileNavDrawer({ open, activeToolSlug, onClose }: MobileNavDraw
                         </Link>
                     );
                 })}
+                <button type="button" className="app-nav-action flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-base transition hover:bg-stone-100 dark:hover:bg-stone-800" onClick={() => { onClose(); onOpenRecycleBin(); }}>
+                    <Trash2 className="size-5" aria-hidden="true" />
+                    <span>{t("canvas.recycleBinTitle")}</span>
+                </button>
             </div>
         </Drawer>
     );

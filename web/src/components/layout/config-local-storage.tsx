@@ -1,4 +1,4 @@
-import { Alert, Button, Progress, Spin } from "antd";
+import { Alert, App, Button, Progress, Spin } from "antd";
 import type { TFunction } from "i18next";
 import { Database, HardDrive, Layers3, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { readLocalStorageUsage, type LocalStorageUsage } from "@/services/local-storage-usage";
 import { GenerationErrorLogPanel } from "@/components/layout/generation-error-log-panel";
+import { chooseCanvasLibraryDirectory, resetCanvasLibraryDirectory, supportsCanvasLibraryDirectory, syncCanvasLibrary, useCanvasLibraryStorage } from "@/services/canvas-library-storage";
 
 const storeLabelKeys: Record<string, string> = {
     app_state: "appState",
@@ -15,10 +16,13 @@ const storeLabelKeys: Record<string, string> = {
     video_generation_logs: "videoLogs",
     agent_chat_messages: "agentMessages",
     prompt_cache: "promptCache",
+    generation_error_logs: "generationErrors",
 };
 
 export function ConfigLocalStorage({ active }: { active: boolean }) {
     const { t } = useTranslation();
+    const { message } = App.useApp();
+    const { root, status, error: libraryError } = useCanvasLibraryStorage();
     const [usage, setUsage] = useState<LocalStorageUsage | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
@@ -44,6 +48,22 @@ export function ConfigLocalStorage({ active }: { active: boolean }) {
 
     return (
         <div className="space-y-3">
+            {supportsCanvasLibraryDirectory ? (
+                <section className="space-y-2 rounded-lg border border-stone-200 p-4 dark:border-stone-800">
+                    <div className="text-sm font-semibold">{t("config.localStorage.library")}</div>
+                    <p className="text-xs text-stone-500">{t("config.localStorage.libraryDescription")}</p>
+                    <div className="break-all text-sm" title={root}>{root || t("config.localStorage.libraryDefault")}</div>
+                    <div className="flex flex-wrap gap-2">
+                        <Button disabled={status === "saving"} onClick={() => void chooseCanvasLibraryDirectory().catch((error) => message.error(`${t("config.localStorage.syncFailed")} · ${error}`))}>{t("config.localStorage.choose")}</Button>
+                        {root ? <>
+                            <Button loading={status === "saving"} onClick={() => void syncCanvasLibrary()}>{t("config.localStorage.sync")}</Button>
+                            <Button disabled={status === "saving"} onClick={() => void resetCanvasLibraryDirectory().catch((error) => message.error(String(error)))}>{t("config.localStorage.reset")}</Button>
+                        </> : null}
+                    </div>
+                    {status === "saving" || status === "saved" ? <div role="status" className="text-xs text-stone-500">{t(status === "saving" ? "config.localStorage.syncing" : "config.localStorage.synced")}</div> : null}
+                    {status === "error" ? <Alert type="error" showIcon message={t("config.localStorage.syncFailed")} description={libraryError} /> : null}
+                </section>
+            ) : null}
             <GenerationErrorLogPanel />
             <section className="rounded-lg border border-stone-200 p-4 dark:border-stone-800">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -116,7 +136,6 @@ function StorageMetric({ icon, label, value, hint }: { icon: ReactNode; label: s
 }
 
 function storeLabel(name: string, t: TFunction) {
-    if (name === "generation_error_logs") return "生成错误诊断日志";
     const key = storeLabelKeys[name];
     return key ? t(`config.localStorage.stores.${key}`) : name;
 }

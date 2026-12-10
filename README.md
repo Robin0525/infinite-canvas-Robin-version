@@ -25,7 +25,22 @@
 
 完整功能说明见 [功能介绍](docs/content/docs/overview/features.mdx)。
 
+## Windows 快速开始
+
+1. 从 [GitHub Releases](https://github.com/Robin0525/infinite-canvas-Robin-version/releases/latest) 下载 `Infinite-Canvas-Robin-Version_0.15.6_x64-setup.exe`，运行安装程序。已有正式版可直接升级。
+2. 在配置中填入服务的 API 地址和密钥，选择模型后即可在画布生成内容。
+3. 如需保留 Beta 中的画布，先在 Beta 导出 ZIP，再导入正式版。也可在正式版的「配置 → 本地存储」选择自动备份目录。
+
 ## 各版本新增功能
+
+### v0.15.6
+
+- 画布生图支持阶段进度、等待计时和批量处理进度。
+- 支持工作流编组、锁定和自由模式、整体拖移和缩放范围，并可复制流程组及其内部连线。
+- 我的画布新增可拖宽的多级目录树，支持全部展开、全部收起及直属文件夹和画布计数。
+- 桌面版支持选择本地目录，按画布库目录结构自动保存可导入的工作流 ZIP。
+
+本版完整更新见 [CHANGELOG](CHANGELOG.md#v0156)。
 
 ### v0.15.5
 
