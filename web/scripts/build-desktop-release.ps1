@@ -1,14 +1,27 @@
 ﻿$ErrorActionPreference = 'Stop'
 
 $webRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent $webRoot
 $tauriRoot = Join-Path $webRoot 'src-tauri'
 $installerScript = Join-Path $tauriRoot 'target\release\nsis\x64\installer.nsi'
 $compiledInstaller = Join-Path $tauriRoot 'target\release\nsis\x64\nsis-output.exe'
-$releaseInstaller = Join-Path $tauriRoot 'target\release\bundle\nsis\Infinite-Canvas-Robin-Version_0.15.7_x64-setup.exe'
+$releaseInstaller = $null
 $makensis = Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'
 
 Push-Location $webRoot
 try {
+    $version = (Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim().TrimStart('v')
+    $packageVersion = (Get-Content -LiteralPath (Join-Path $webRoot 'package.json') -Raw | ConvertFrom-Json).version
+    $tauriVersion = (Get-Content -LiteralPath (Join-Path $tauriRoot 'tauri.conf.json') -Raw | ConvertFrom-Json).version
+    $cargoVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $tauriRoot 'Cargo.toml') -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+    $lockVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $tauriRoot 'Cargo.lock') -Raw), '(?s)\[\[package\]\]\s*name\s*=\s*"infinite-canvas-desktop"\s*version\s*=\s*"([^"]+)"').Groups[1].Value
+    $lockfileVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $webRoot 'package-lock.json') -Raw), '(?m)^\s*"version"\s*:\s*"([^"]+)"').Groups[1].Value
+    $versions = @($packageVersion, $tauriVersion, $cargoVersion, $lockVersion, $lockfileVersion)
+    if ($versions | Where-Object { $_ -ne $version }) {
+        throw "Version mismatch: VERSION=$version; package/config/Cargo/lock versions=$($versions -join ', ')."
+    }
+    $releaseInstaller = Join-Path $tauriRoot "target\release\bundle\nsis\Infinite-Canvas-Robin-Version_${version}_x64-setup.exe"
+
     npm run desktop:build
 
     if (-not (Test-Path -LiteralPath $installerScript)) {
