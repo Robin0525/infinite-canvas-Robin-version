@@ -22,7 +22,46 @@ try {
     }
     $releaseInstaller = Join-Path $tauriRoot "target\release\bundle\nsis\Infinite-Canvas-Robin-Version_${version}_x64-setup.exe"
 
-    npm run desktop:build
+    $agentSource = Join-Path $repoRoot 'canvas-agent'
+    $stagingName = "canvas-agent-bundle-" + [Guid]::NewGuid().ToString("N")
+    $staging = Join-Path $tauriRoot "target\release\$stagingName"
+    $runtime = Join-Path $staging 'canvas-agent-runtime'
+    New-Item -ItemType Directory -Path $runtime | Out-Null
+    Push-Location $agentSource
+    try {
+        npm run build
+        if ($LASTEXITCODE -ne 0) { throw 'Canvas Agent build failed.' }
+    } finally { Pop-Location }
+    foreach ($entry in @('dist', 'package.json', 'package-lock.json', 'agent-instructions.md', 'managed-desktop.mjs')) {
+        Copy-Item -LiteralPath (Join-Path $agentSource $entry) -Destination $runtime -Recurse
+    }
+    Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $runtime 'node.exe')
+    $buildInputs = Get-ChildItem -LiteralPath $runtime -File -Recurse | Sort-Object FullName
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $buildId = ($buildInputs | ForEach-Object {
+            $stream = [IO.File]::OpenRead($_.FullName)
+            try { [Convert]::ToBase64String($hasher.ComputeHash($stream)) }
+            finally { $stream.Dispose() }
+        }) -join ''
+    } finally { $hasher.Dispose() }
+    [IO.File]::WriteAllText((Join-Path $runtime 'build-id'), $buildId)
+    Push-Location $runtime
+    try {
+        npm ci --omit=dev --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw 'Canvas Agent runtime dependency installation failed.' }
+    } finally { Pop-Location }
+    $archive = Join-Path $staging 'canvas-agent-runtime.zip'
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') -a -cf $archive -C $runtime .
+    if ($LASTEXITCODE -ne 0) { throw 'Canvas Agent archive creation failed.' }
+    $overridePath = Join-Path $staging 'release.json'
+    $resourcePaths = @{}
+    $resourcePaths["target/release/$stagingName/canvas-agent-runtime.zip"] = 'canvas-agent-runtime.zip'
+    $resourcePaths["target/release/$stagingName/canvas-agent-runtime/build-id"] = 'canvas-agent-build'
+    $override = @{ bundle = @{ resources = $resourcePaths } } | ConvertTo-Json -Depth 5
+    [IO.File]::WriteAllText($overridePath, $override)
+    npm run desktop:build -- --config $overridePath
+    if ($LASTEXITCODE -ne 0) { throw 'Tauri release build failed.' }
 
     if (-not (Test-Path -LiteralPath $installerScript)) {
         throw "NSIS installer script was not generated: $installerScript"

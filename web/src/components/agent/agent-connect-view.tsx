@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { App, Button, Input, Tooltip } from "antd";
 import { invoke } from "@tauri-apps/api/core";
 import copyToClipboard from "copy-to-clipboard";
@@ -22,6 +22,7 @@ export function AgentConnectView({
     onUrlChange,
     onTokenChange,
     onToggleEnabled,
+    desktopControls,
 }: {
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
     url: string;
@@ -33,6 +34,7 @@ export function AgentConnectView({
     onUrlChange: (value: string) => void;
     onTokenChange: (value: string) => void;
     onToggleEnabled: () => void;
+    desktopControls?: ReactNode;
 }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
@@ -48,7 +50,7 @@ export function AgentConnectView({
         : `git clone ${ROBIN_REPOSITORY}.git; cd infinite-canvas-Robin-version; codex plugin marketplace add "$PWD"; codex plugin add infinite-canvas@infinite-canvas-local`;
     const steps = [
         { title: t("agent.connect.pluginTitle"), text: t("agent.connect.pluginText", { repository: ROBIN_REPOSITORY }), command: pluginCommand },
-        { title: t("agent.connect.directTitle"), text: t("agent.connect.directText"), command: "npx -y github:Robin0525/infinite-canvas-Robin-version#main" },
+        { title: t("agent.connect.directTitle"), text: t("agent.connect.directText"), command: "npx -y github:Robin0525/infinite-canvas-Robin-version#v0.15.8-agent.1" },
     ];
     const statusText = connectError ? t("agent.status.failed") : connected ? activity : enabled ? t("agent.status.connecting") : t("agent.status.disconnected");
     const statusColor = connectError ? "#dc2626" : connected ? "#16a34a" : enabled ? "#d97706" : theme.node.muted;
@@ -89,6 +91,7 @@ export function AgentConnectView({
                         {t("agent.connect.description")}
                     </div>
                 </div>
+                {desktopControls}
                 <div className="space-y-2">
                     {steps.map((step, index) => {
                         const command = "command" in step ? step.command : "";

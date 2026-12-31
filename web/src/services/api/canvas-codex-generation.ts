@@ -15,15 +15,30 @@ export type CodexSessionModel = { model: string; displayName?: string; isDefault
 
 const independentSessions = localforage.createInstance({ name: "infinite-canvas", storeName: "codex_image_sessions" });
 type SavedCodexSession = { id: string; title: string; createdAt: number };
+export const DESKTOP_AGENT_URL_KEY = "canvas-desktop-agent-url";
+
+function sessionScope(url: string) {
+    return typeof localStorage !== "undefined" && localStorage.getItem(DESKTOP_AGENT_URL_KEY) === url ? "desktop/" : `${url}/`;
+}
+
+export async function migrateDesktopImageSessions(previousUrl: string) {
+    const sessions: SavedCodexSession[] = [];
+    await independentSessions.iterate<SavedCodexSession, void>((item, key) => {
+        if (key.startsWith(`${previousUrl}/`)) sessions.push(item);
+    });
+    await Promise.all(sessions.map(async (item) => {
+        if (!await independentSessions.getItem(`desktop/${item.id}`)) await independentSessions.setItem(`desktop/${item.id}`, item);
+    }));
+}
 
 export async function rememberCodexImageSession(url: string, id: string, title: string) {
-    await independentSessions.setItem<SavedCodexSession>(`${url}/${id}`, { id, title, createdAt: Date.now() });
+    await independentSessions.setItem<SavedCodexSession>(`${sessionScope(url)}${id}`, { id, title, createdAt: Date.now() });
 }
 
 export async function listCodexImageSessions(url: string, token: string, signal: AbortSignal) {
     const sessions: SavedCodexSession[] = [];
     await independentSessions.iterate<SavedCodexSession, void>((item, key) => {
-        if (key.startsWith(`${url}/`)) sessions.push(item);
+        if (key.startsWith(sessionScope(url))) sessions.push(item);
     });
     const checked = await Promise.allSettled(sessions.map(async (item) => {
         const { thread } = await fetchAgentJson<{ thread: { id: string; name?: string } }>(url, token, `/agent/codex/threads/${encodeURIComponent(item.id)}/inspect`, { signal });

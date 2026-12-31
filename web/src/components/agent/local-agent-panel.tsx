@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { App, Button, Tooltip } from "antd";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import dayjs from "dayjs";
 import { Bot, History, MessageSquare, PanelRightClose, PlugZap, Plus, Sparkles, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import i18n from "@/i18n";
+import { APP_VERSION } from "@/constant/env";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { upscaleDataUrl } from "@/lib/canvas/canvas-image-data";
 import { imageMetadata } from "@/lib/canvas/canvas-node-factory";
@@ -21,6 +23,7 @@ import { useAgentStore, type AgentAttachment, type AgentBootstrapStatus, type Ag
 import { type CanvasAgentOp, type CanvasAgentSnapshot } from "@/lib/canvas/canvas-agent-ops";
 import { isSiteTool, runSiteTool } from "@/lib/agent/agent-site-tools";
 import { acknowledgeCodexHistory, activateAgentClient, AgentApiError, discoverAgentConfig, fetchAgentJson, interruptCodexTurn, postCodexApproval, postState, postToolResult } from "@/services/api/canvas-agent";
+import { DESKTOP_AGENT_URL_KEY, migrateDesktopImageSessions } from "@/services/api/canvas-codex-generation";
 import { AgentChatTimeline, AgentTaskProgress, AgentUsageBar } from "./agent-chat";
 import { AgentChatComposer } from "./agent-chat-composer";
 import { AgentConnectView } from "./agent-connect-view";
@@ -71,6 +74,17 @@ const MAX_ATTACHMENT_PAYLOAD_BYTES = 28 * 1024 * 1024;
 const MESSAGE_PREVIEW_LONG_EDGE = 192;
 const MESSAGE_PREVIEW_MAX_LENGTH = 500_000;
 const DEFAULT_AGENT_URL = "http://127.0.0.1:17371";
+type DesktopAgentStatus = {
+    bundled?: false;
+    waiting?: boolean;
+    url?: string;
+    token?: string;
+    runtime?: { version: string; build: string; protocolVersion: number; codex?: { source: string; executable: string; cacheError: string } };
+    codexVersion?: string;
+    modelCount?: number;
+    modelError?: string;
+    mcp?: boolean;
+};
 const AGENT_PROTOCOL_VERSION = 6;
 const HISTORY_RETRY_DELAYS_MS = [0, 150, 350, 700, 1200];
 const AGENT_REASONING_EFFORTS = new Set<AgentReasoningEffort>(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
@@ -177,6 +191,10 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
     const confirmToolsRef = useRef(confirmTools);
     const pendingToolRef = useRef<AgentPendingToolCall | null>(null);
     const autoConnectRef = useRef(false);
+    const [desktopAgentStatus, setDesktopAgentStatus] = useState<DesktopAgentStatus>();
+    const [desktopAgentMessage, setDesktopAgentMessage] = useState("");
+    const [desktopAgentLoading, setDesktopAgentLoading] = useState(false);
+    const desktopAgentRetry = useRef<"ensure" | "restart">("ensure");
     const connectedRef = useRef(false);
     const errorLoggedRef = useRef(false);
     const attachmentUrlsRef = useRef(new Set<string>());
@@ -900,13 +918,69 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
         });
     };
 
+    const manageDesktopAgent = useCallback(async (action: "ensure" | "restart" | "plugin-check" | "plugin-update") => {
+        setDesktopAgentLoading(true);
+        setDesktopAgentMessage("");
+        try {
+            if (action === "plugin-check" || action === "plugin-update") {
+                const result = await invoke<{ bundled: string; installed?: string; updated?: boolean }>("desktop_agent", { action });
+                setDesktopAgentMessage(`插件版本 ${result.installed || "未检测到"} · 随包版本 ${result.bundled}${result.updated ? " · 请新开 Codex 对话" : ""}`);
+                return true;
+            }
+            const result = await invoke<DesktopAgentStatus>("desktop_agent", { action });
+            setDesktopAgentStatus(result);
+            if (result.bundled === false) return false;
+            if (result.waiting) {
+                desktopAgentRetry.current = action;
+                setDesktopAgentMessage("Agent 有任务正在执行，结束后自动切换。");
+                return true;
+            }
+            if (!result.token || !result.url || result.runtime?.protocolVersion !== AGENT_PROTOCOL_VERSION) throw new Error("随包 Agent 协议不匹配。");
+            const current = useAgentStore.getState();
+            if (!current.connected || current.url !== result.url || current.token !== result.token || action === "restart") {
+                if (current.url !== result.url) {
+                    void migrateDesktopImageSessions(current.url)
+                        .catch(() => setDesktopAgentMessage("Agent 已切换，旧地址的独立会话列表暂时无法迁移。"));
+                }
+                localStorage.setItem(DESKTOP_AGENT_URL_KEY, result.url);
+                clearAgentSession({ url: result.url, token: result.token, enabled: true, connected: false, activity: rt("connecting"), connectError: "" });
+            }
+            return true;
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            setDesktopAgentMessage(reason);
+            if (action === "ensure" && !useAgentStore.getState().connected) setAgentState({ connectError: reason });
+            return true;
+        } finally { setDesktopAgentLoading(false); }
+    }, [setAgentState]);
+
+    useEffect(() => {
+        if (!desktopAgentStatus?.waiting || desktopAgentLoading) return;
+        const timer = window.setTimeout(() => void manageDesktopAgent(desktopAgentRetry.current), 2500);
+        return () => window.clearTimeout(timer);
+    }, [desktopAgentStatus, desktopAgentLoading, manageDesktopAgent]);
+
+    useEffect(() => {
+        if (!isTauri()) return;
+        const switched = (event: StorageEvent) => {
+            const state = useAgentStore.getState();
+            if (event.key === DESKTOP_AGENT_URL_KEY && state.enabled && state.url !== event.newValue) void manageDesktopAgent("ensure");
+        };
+        window.addEventListener("storage", switched);
+        return () => window.removeEventListener("storage", switched);
+    }, [manageDesktopAgent]);
+
     const toggleAgentConnection = async ({ silent = false }: { silent?: boolean } = {}) => {
         if (enabled) {
+            setDesktopAgentStatus(undefined);
             clearAgentSession({ enabled: false, connected: false, activity: rt("offline"), connectError: "" });
             return;
         }
         const urlToken = searchParams.get("agentToken") || "";
         const urlEndpoint = searchParams.get("agentUrl") || "";
+        if (isTauri() && !urlToken && !urlEndpoint && /^http:\/\/127\.0\.0\.1(?::\d+)?\/?$/.test(endpoint || DEFAULT_AGENT_URL)) {
+            if (await manageDesktopAgent("ensure")) return;
+        }
         const discovered = urlToken ? null : await discoverAgentConfig(endpoint || DEFAULT_AGENT_URL);
         const nextEndpoint = (urlEndpoint || discovered?.url || endpoint || DEFAULT_AGENT_URL).trim().replace(/\/$/, "");
         const nextToken = (urlToken || token.trim() || discovered?.token || "").trim();
@@ -946,10 +1020,11 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
     }, [confirmTools, setAgentState, urlAgentAutoConnect]);
 
     useEffect(() => {
-        if ((!autoConnect && !urlAgentAutoConnect) || autoConnectRef.current || enabled || connected) return;
+        const desktopLocal = isTauri() && /^http:\/\/127\.0\.0\.1(?::\d+)?\/?$/.test(endpoint || DEFAULT_AGENT_URL);
+        if ((!autoConnect && !urlAgentAutoConnect && !desktopLocal) || autoConnectRef.current || enabled || connected) return;
         autoConnectRef.current = true;
         void toggleAgentConnection({ silent: true });
-    }, [autoConnect, connected, enabled, urlAgentAutoConnect]);
+    }, [autoConnect, connected, enabled, endpoint, urlAgentAutoConnect]);
 
     function clearAgentSession(patch: Parameters<typeof setAgentState>[0] = {}) {
         loadThreadsSequenceRef.current += 1;
@@ -1381,6 +1456,22 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
                     onUrlChange={(url) => setAgentState({ url, connectError: "" })}
                     onTokenChange={(token) => setAgentState({ token, connectError: "" })}
                     onToggleEnabled={toggleAgentConnection}
+                    desktopControls={isTauri() && desktopAgentStatus?.bundled !== false ? (
+                        <div className="space-y-2 rounded-lg border p-3 text-xs">
+                            <div>应用 {APP_VERSION}{desktopAgentStatus?.runtime && ` · Agent ${desktopAgentStatus.runtime.version} · 协议 ${desktopAgentStatus.runtime.protocolVersion}`}</div>
+                            {desktopAgentStatus?.url && <div>{desktopAgentStatus.url} · {desktopAgentStatus.mcp && desktopAgentStatus.modelCount ? "模型与 MCP 可用" : "请检查模型或 MCP"}</div>}
+                            {desktopAgentStatus?.runtime?.codex && <div className="break-all">{desktopAgentStatus.codexVersion || desktopAgentStatus.runtime.codex.source} · {desktopAgentStatus.runtime.codex.executable}</div>}
+                            {desktopAgentStatus?.modelError && <div role="status">{desktopAgentStatus.modelError}</div>}
+                            {desktopAgentStatus?.runtime?.codex?.cacheError && <div role="status" className="break-all">Codex 模型缓存格式异常。优先检查桌面 Codex 版本，再刷新模型。{desktopAgentStatus.runtime.codex.cacheError}</div>}
+                            <div className="flex flex-wrap gap-2">
+                                <Button size="small" disabled={desktopAgentLoading} onClick={() => void manageDesktopAgent("ensure")}>重新检查连接</Button>
+                                <Button size="small" disabled={desktopAgentLoading} onClick={() => void manageDesktopAgent("restart")}>重启空闲 Agent</Button>
+                                <Button size="small" disabled={desktopAgentLoading} onClick={() => void manageDesktopAgent("plugin-check")}>检查插件</Button>
+                                <Button size="small" disabled={desktopAgentLoading} onClick={() => void manageDesktopAgent("plugin-update")}>更新 Codex 插件</Button>
+                            </div>
+                            {desktopAgentMessage && <div role="status" className="break-all">{desktopAgentMessage}</div>}
+                        </div>
+                    ) : undefined}
                 />
             ) : activeTab === "skills" ? (
                 <AgentSkillsView clientId={clientIdRef.current} />

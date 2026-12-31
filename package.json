@@ -4,6 +4,7 @@
   "private": true,
   "files": [
     "canvas-agent/dist",
+    "canvas-agent/package.json",
     "canvas-agent/agent-instructions.md",
     "LICENSE"
   ],

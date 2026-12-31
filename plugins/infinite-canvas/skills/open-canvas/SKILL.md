@@ -12,7 +12,7 @@ description: 打开 Infinite Canvas Robin Version Windows 桌面画布，并自�
 1. 通过 Robin Version GitHub 主仓库启动最新版 Canvas Agent，并保持运行：
 
 ```powershell
-npx -y github:Robin0525/infinite-canvas-Robin-version#main
+npx -y github:Robin0525/infinite-canvas-Robin-version#v0.15.8-agent.1
 ```
 
 2. 从启动输出取得 `Local URL` 和 `Connect token`。
@@ -37,7 +37,7 @@ npm run dev
 
 ## MCP 与连接地址
 
-插件在新的 Codex 会话中通过 `github:Robin0525/infinite-canvas-Robin-version#main` 运行 Canvas Agent MCP，以便应用功能与 Codex 工具保持同一版本。普通 Canvas Agent 服务和 MCP 进程读取同一份本地连接配置。
+Windows 正式版自动启动随包 Agent。通过应用更新插件后，新开 Codex 会话会使用随包运行时及对应连接配置。通过 GitHub 安装的插件使用固定发布标签。需要直接运行 Agent 时可使用上面的命令。
 
 用户未指定打开方式时使用 `mode=new`。只有明确要求时改用：
 

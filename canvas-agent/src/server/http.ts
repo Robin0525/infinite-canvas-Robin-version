@@ -12,14 +12,15 @@ import { AGENT_PROTOCOL_VERSION, CanvasSession } from "../canvas/session.js";
 import { DEFAULT_PORT, ensureSiteWorkspace, loadConfig, saveConfig, updateSiteWorkspace, type CanvasAgentConfig } from "../config.js";
 import { logger } from "../utils/logger.js";
 import { checkVersions } from "../version-check.js";
+import { codexRuntime } from "../agent/codex-client.js";
+import { VERSION } from "../config.js";
 import { SkillStore, SkillStoreError } from "../skills/store.js";
 
 /** 启动仅监听本机的 Canvas Agent HTTP 服务。 */
 export function startHttpServer() {
     const config = loadConfig(true);
-    const port = Number(process.env.PORT) || Number(new URL(config.url).port) || DEFAULT_PORT;
-    config.url = `http://127.0.0.1:${port}`;
-    saveConfig(config);
+    const managedBuild = process.env.INFINITE_CANVAS_MANAGED_BUILD;
+    const port = managedBuild ? 0 : Number(process.env.PORT) || Number(new URL(config.url).port) || DEFAULT_PORT;
 
     const initialWorkspace = ensureSiteWorkspace(config);
     const session = new CanvasSession(initialWorkspace.activeThreadId || "");
@@ -126,6 +127,16 @@ export function startHttpServer() {
     app.use((req, res, next) => {
         if (validToken(req, requestUrl(req, config), config.token)) return next();
         res.status(401).json({ ok: false, error: "invalid token" });
+    });
+    app.get("/agent/runtime", (_req, res) => res.json({
+        version: VERSION, build: managedBuild || null, protocolVersion: AGENT_PROTOCOL_VERSION,
+        pid: process.pid, codexBusy: session.codexBusy, conversation: session.conversationStateSnapshot.status, codex: codexRuntime,
+    }));
+    app.post("/agent/runtime/shutdown", (_req, res) => {
+        if (!managedBuild) return void res.sendStatus(404);
+        if (!session.beginCodexMutation()) return void res.sendStatus(409);
+        res.once("finish", () => setTimeout(() => process.exit(0), 100));
+        res.json({ ok: true });
     });
     app.get("/events", (req, res) => {
         session.openEvents(requestUrl(req, config), res, ensureSiteWorkspace(config).activeThreadId || "");
@@ -442,11 +453,15 @@ export function startHttpServer() {
         res.status(500).json({ ok: false, error: error.message });
     });
 
-    app.listen(port, "127.0.0.1", () => {
+    const server = app.listen(port, "127.0.0.1", () => {
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Canvas Agent port unavailable");
+        config.url = `http://127.0.0.1:${address.port}`;
+        saveConfig(config);
         console.log("Infinite Canvas Agent");
-        checkVersions();
+        if (!managedBuild) checkVersions();
         console.log(`Local URL: ${config.url}`);
-        console.log(`Connect token: ${config.token}`);
+        if (!managedBuild) console.log(`Connect token: ${config.token}`);
         console.log("Codex MCP is not installed by this command.");
         console.log("Optional MCP add: codex mcp add infinite-canvas -- npx -y @basketikun/canvas-agent mcp");
         console.log("Remove manually added MCP: codex mcp remove infinite-canvas");

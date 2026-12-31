@@ -22,6 +22,7 @@ type PendingTurnStart = { threadId: string; prompt: string; messageText?: string
 
 const canvasAgentMcp = canvasAgentMcpCommand();
 const require = createRequire(import.meta.url);
+export const codexRuntime = { source: "", executable: "", cacheError: "" };
 const STREAM_UPDATE_INTERVAL_MS = 40;
 const supplementalItemTypes = new Set(["agent_message", "reasoning", "plan", "mcp_tool_call", "command_execution", "file_change", "dynamic_tool_call", "collab_tool_call", "web_search", "image_view", "image_generation", "context_compaction"]);
 const SKILL_DRAFT_INSTRUCTIONS = "你只负责根据已提供的对话或画布快照生成可编辑的 Codex Skill 草稿。不要调用任何工具，不要执行命令，不要读取文件，不要访问网络，不要修改任何状态。严格按 outputSchema 返回结果，并排除凭证、密钥、Token、本地路径、临时错误、调试日志和一次性结果。";
@@ -70,6 +71,7 @@ export class CodexAppClient {
     static async start(emit: AgentEmit, onExit: () => void) {
         const desktop = desktopCodexBin();
         const executable = desktop || process.execPath;
+        Object.assign(codexRuntime, { source: desktop ? "desktop" : "bundled", executable: desktop || codexBin(), cacheError: "" });
         logger.info("Starting Codex app-server", { executable, source: desktop ? "desktop" : "bundled" });
         const child = spawn(executable, [...(desktop ? [] : [codexBin()]), "app-server", "--stdio"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
         const client = new CodexAppClient(child, emit);
@@ -83,6 +85,7 @@ export class CodexAppClient {
         child.stderr?.on("data", (chunk) => {
             if (client.skillDraftActive) return;
             const text = stripAnsi(chunk.toString()).replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+/, "");
+            if (text.includes("failed to load models cache")) codexRuntime.cacheError = text.trim();
             logger.warn("Codex app-server stderr", { text });
             emit("agent_log", { text });
         });
@@ -783,7 +786,8 @@ function canvasAgentMcpCommand() {
 
 /** 生成 Codex app-server 使用的 MCP 配置。 */
 function codexConfig(permissionMode: AgentPermissionMode) {
-    return { model_reasoning_summary: "auto", ...(permissionMode === "automatic" ? { approvals_reviewer: "auto_review" } : {}), mcp_servers: { "infinite-canvas": { command: canvasAgentMcp.command, args: canvasAgentMcp.args, default_tools_approval_mode: "approve", startup_timeout_sec: 20, tool_timeout_sec: 90 } } };
+    const configPath = process.env.INFINITE_CANVAS_AGENT_CONFIG;
+    return { model_reasoning_summary: "auto", ...(permissionMode === "automatic" ? { approvals_reviewer: "auto_review" } : {}), mcp_servers: { "infinite-canvas": { command: canvasAgentMcp.command, args: canvasAgentMcp.args, ...(configPath ? { env: { INFINITE_CANVAS_AGENT_CONFIG: configPath } } : {}), default_tools_approval_mode: "approve", startup_timeout_sec: 20, tool_timeout_sec: 90 } } };
 }
 
 function threadSettings(permissionMode: AgentPermissionMode) {

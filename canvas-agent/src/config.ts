@@ -5,7 +5,10 @@ import path from "node:path";
 
 export const DEFAULT_PORT = 17371;
 export const CONFIG_DIR = path.join(os.homedir(), ".infinite-canvas");
-export const CONFIG_FILE = process.env.INFINITE_CANVAS_AGENT_CONFIG || path.join(CONFIG_DIR, "canvas-agent.json");
+export const CONFIG_FILE = process.env.INFINITE_CANVAS_AGENT_CONFIG
+    || (process.argv[2] === "mcp" && fs.existsSync(path.join(CONFIG_DIR, "canvas-agent-desktop.json"))
+        ? path.join(CONFIG_DIR, "canvas-agent-desktop.json")
+        : path.join(CONFIG_DIR, "canvas-agent.json"));
 export const VERSION = readPackageVersion();
 export const AGENT_PROMPT = fs.readFileSync(new URL("../agent-instructions.md", import.meta.url), "utf8");
 const initializedWorkspaces = new Set<string>();
@@ -26,7 +29,7 @@ export function loadConfig(create = false): CanvasAgentConfig {
 
 /** 将 Canvas Agent 配置写入用户配置目录。 */
 export function saveConfig(config: CanvasAgentConfig) {
-    fs.mkdirSync(CONFIG_DIR, { recursive: true });
+    fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true });
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
 }
 

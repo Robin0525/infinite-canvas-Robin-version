@@ -8,17 +8,17 @@ type CanvasAgentToolResponse = { ok?: boolean; result?: unknown; error?: string 
 
 /** 启动通过标准输入输出通信的 MCP 服务。 */
 export async function startMcpServer() {
-    const config = loadConfig(true);
+    loadConfig(true);
     const server = new McpServer({ name: "canvas-agent", version: VERSION }, { instructions: AGENT_PROMPT });
-    toolNames.forEach((name) => registerCanvasTool(server, config, name));
+    toolNames.forEach((name) => registerCanvasTool(server, name));
     await server.connect(new StdioServerTransport());
 }
 
 /** 向 MCP Server 注册单个 Canvas Agent 工具。 */
-function registerCanvasTool(server: McpServer, config: CanvasAgentConfig, name: ToolName) {
+function registerCanvasTool(server: McpServer, name: ToolName) {
     const schema = toolInputSchemas[name];
     server.registerTool(name, { description: toolDescriptions[name], inputSchema: schema.shape }, async (input: unknown) => {
-        const result = await postCanvasAgentTool(config, name, schema.parse(input));
+        const result = await postCanvasAgentTool(loadConfig(), name, schema.parse(input));
         return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
     });
 }
