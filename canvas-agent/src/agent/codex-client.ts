@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import stripAnsi from "strip-ansi";
@@ -67,8 +68,10 @@ export class CodexAppClient {
 
     /** 启动并初始化 Codex app-server。 */
     static async start(emit: AgentEmit, onExit: () => void) {
-        logger.info("Starting Codex app-server", { executable: process.execPath, codex: codexBin() });
-        const child = spawn(process.execPath, [codexBin(), "app-server", "--stdio"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+        const desktop = desktopCodexBin();
+        const executable = desktop || process.execPath;
+        logger.info("Starting Codex app-server", { executable, source: desktop ? "desktop" : "bundled" });
+        const child = spawn(executable, [...(desktop ? [] : [codexBin()]), "app-server", "--stdio"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
         const client = new CodexAppClient(child, emit);
         let stopped = false;
         const stop = () => {
@@ -893,4 +896,19 @@ function parseMaybeJson(value: unknown) {
 /** 定位当前依赖中 Codex CLI 的执行文件。 */
 function codexBin() {
     return path.join(path.dirname(require.resolve("@openai/codex/package.json")), "bin", "codex.js");
+}
+
+function desktopCodexBin() {
+    if (process.platform !== "win32" || !process.env.LOCALAPPDATA) return undefined;
+    const bin = path.join(process.env.LOCALAPPDATA, "OpenAI", "Codex", "bin");
+    try {
+        return readdirSync(bin, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => path.join(bin, entry.name, "codex.exe"))
+            .filter(existsSync)
+            .map((file) => ({ file, updated: statSync(file).mtimeMs }))
+            .sort((left, right) => right.updated - left.updated)[0]?.file;
+    } catch {
+        return undefined;
+    }
 }

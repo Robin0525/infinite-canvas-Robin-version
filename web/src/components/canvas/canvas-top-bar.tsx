@@ -5,6 +5,7 @@ import { Button, Dropdown, Modal, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { UserStatusActions } from "@/components/layout/user-status-actions";
+import { APP_VERSION, DEV_TEST_BUILD } from "@/constant/env";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useCanvasSidePanelStore } from "@/stores/use-canvas-side-panel-store";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -134,6 +135,7 @@ export function CanvasTopBar({
                             </button>
                         )}
                     </div>
+                    {DEV_TEST_BUILD && <span className="shrink-0 text-xs text-amber-700 dark:text-amber-300">开发测试版 {APP_VERSION}</span>}
                     <CompactAgentStatus status={compactAgentStatus} onClick={onToggleAgent} />
                 </div>
 

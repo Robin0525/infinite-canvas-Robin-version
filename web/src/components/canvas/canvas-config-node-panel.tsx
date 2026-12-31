@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { Image as ImageIcon, MessageSquare, Music2, Play, Settings2, Square, Video } from "lucide-react";
-import { Button, Segmented, Switch } from "antd";
+import { Button, Segmented, Switch, Tabs } from "antd";
+import { CanvasCodexSettings } from "./canvas-codex-settings";
 import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -33,6 +34,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, groupCoun
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const mode = node.metadata?.generationMode || "image";
+    const codex = mode === "image" && node.metadata?.imageGenerationProvider === "codex";
     const config = buildNodeConfig(globalConfig, node, mode);
     const chipStyle = { background: theme.node.fill, borderColor: theme.node.stroke, color: theme.node.text };
     const hasAnyInput = Boolean(inputSummary.textCount || inputSummary.imageCount || inputSummary.videoCount || inputSummary.audioCount);
@@ -91,6 +93,11 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, groupCoun
                 </div>
             </div>
 
+            {mode === "image" && <Tabs size="small" activeKey={node.metadata?.imageGenerationProvider || "api"}
+                tabBarStyle={{ marginBottom: 4 }}
+                items={[{ key: "api", label: "使用 API 生成" }, { key: "codex", label: "使用 Codex 生成" }]}
+                onMouseDown={event => event.stopPropagation()}
+                onChange={value => onConfigChange(node.id, { imageGenerationProvider: value as "api" | "codex" })} />}
             <div className="mb-2 flex flex-wrap gap-1.5">
                 <InputChip label={t("canvas.configNode.prompt")} value={t("canvas.configNode.items", { count: inputSummary.textCount })} style={chipStyle} />
                 <InputChip label={t("canvas.configNode.references")} value={t("canvas.configNode.images", { count: inputSummary.imageCount })} style={chipStyle} />
@@ -103,7 +110,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, groupCoun
                 {groupCount ? <InputChip label={t("canvas.elementGroup.groups")} value={t("canvas.configNode.items", { count: groupCount })} style={chipStyle} /> : null}
             </div>
 
-            <div className="mb-2 flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs" style={chipStyle} onMouseDown={(event) => event.stopPropagation()}>
+            {!codex && <div className="mb-2 flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs" style={chipStyle} onMouseDown={(event) => event.stopPropagation()}>
                 <span>
                     <span className="font-medium">{t("canvas.elementGroup.batchMode")}</span>
                     <span className="ml-2 opacity-55">{node.metadata?.batchEnabled && groupCount ? t("canvas.elementGroup.batchTasks", { count: batchTaskCount }) : t("canvas.elementGroup.batchHint")}</span>
@@ -127,9 +134,9 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, groupCoun
                         onChange={(batchEnabled) => onConfigChange(node.id, { batchEnabled, ...(batchEnabled ? { count: 1 } : {}) })}
                     />
                 </span>
-            </div>
+            </div>}
 
-            <div className="mb-2 grid min-w-0 cursor-default grid-cols-[minmax(0,1fr)_148px] items-center gap-2" onMouseDown={(event) => event.stopPropagation()}>
+            {codex ? <CanvasCodexSettings node={node} onChange={patch => onConfigChange(node.id, patch)} /> : <div className="mb-2 grid min-w-0 cursor-default grid-cols-[minmax(0,1fr)_148px] items-center gap-2" onMouseDown={(event) => event.stopPropagation()}>
                 <ModelPicker className="canvas-compact-control h-10" config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability={mode} onMissingConfig={() => openConfigDialog(true)} fullWidth />
                 {mode === "video" ? (
                     <CanvasVideoSettingsPopover
@@ -162,7 +169,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, groupCoun
                         onConfigChange={(_, value) => onConfigChange(node.id, { reasoningEffort: value })}
                     />
                 )}
-            </div>
+            </div>}
 
             {isRunning && <CanvasGenerationProgress nodeId={node.id} />}
             <Button

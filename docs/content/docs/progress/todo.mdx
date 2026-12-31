@@ -5,6 +5,8 @@ description: Planned follow-up work
 
 # TODO
 
+- Codex 原生生图尺寸：当前工具未提供尺寸或质量硬参数，明确请求 2352×1760 的实测输出仍为 1448×1086；等待工具能力开放后再提供可保证的原生 2K。
+
 - Large-canvas performance: generation dependency reuse, graph indexes, connection culling and drag-time save/history/snapshot coalescing are implemented and await representative desktop profiling. Record node/edge/media counts, drag/pan frame-interval P95, >50ms long tasks and memory before deciding whether per-canvas storage or media rendering needs further changes. No real-world speedup claim is available.
 
 - Replace the Claude Code CLI adapter with a Claude Agent SDK adapter and improve the tool queue, following the [Local Agent Integration Plan](/docs/progress/local-agent-integration-plan).

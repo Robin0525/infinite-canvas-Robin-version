@@ -9,7 +9,7 @@ import { AppConfigModal } from "@/components/layout/app-config-modal";
 import { MobileNavDrawer } from "@/components/layout/mobile-nav-drawer";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { CanvasRecycleBin } from "@/components/canvas/canvas-recycle-bin";
-import { APP_VERSION } from "@/constant/env";
+import { APP_VERSION, DEV_TEST_BUILD } from "@/constant/env";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { useAgentStore } from "@/stores/use-agent-store";
@@ -58,6 +58,7 @@ export function AppTopNav() {
                                     }}
                                 />
                                 <span className="text-base font-medium">{brandTitle}</span>
+                                {DEV_TEST_BUILD && <span className="text-xs text-amber-700 dark:text-amber-300">开发测试版 {APP_VERSION}</span>}
                             </Link>
 
                             <button

@@ -67,3 +67,17 @@ Canvas plugins can contribute node types, rendering, inspectors, serialization, 
 - The project is frontend-first and does not provide built-in cloud accounts or cloud storage.
 - API keys remain in browser storage and requests are sent directly to configured providers.
 - Production Docker static-resource paths still require broader deployment verification.
+
+
+## Codex 生图与参考图编组
+
+- 图片配置支持 API 与 Codex 两套独立参数。Codex 生成显示占位并将结果回填到配置节点旁，标题标注实际像素。
+- 模型列表来自本地 Canvas Agent。Windows 优先使用已安装的桌面 Codex，可选择当前会话、新建独立会话或跨画布复用已保存的独立会话。
+- 发送预览显示图片缩略图、文本摘要、图片用途及编号。拖动手柄换组或排序，支持大图查看及整组调整顺序。
+- 超过五张原图时按组拼图，最多发送五个图片附件。清单保留原提示词编号、附件名与格号对应。图片越多，拼图的小字和细纹理越可能损失。
+- 原生尺寸与生图模型由 Codex 工具决定，2K 为期望尺寸。
+
+## waifu2x 在线放大
+
+- Windows 桌面图片工具可打开 waifu2x 官网窗口并预填图片。用户完成人工验证、转换并点击下载后，结果回填到原图右侧并连线。
+- 图片会上传到官网。长边超过 1500 像素时，按钮会提示先等比缩小。官网容量及服务限制仍适用。

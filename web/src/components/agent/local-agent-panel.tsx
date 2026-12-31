@@ -1177,6 +1177,31 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
         if (log) addEventLog(rt("processingFailed"), error.text, value);
     };
 
+    const canvasImageOutput = (event: AgentEventPayload) => {
+        if (event.replayed || event.sourceClientId !== clientIdRef.current) return null;
+        const { threadId, turnId } = eventScope(event);
+        const id = useAgentStore.getState().messages.find(item => item.role === "user" && item.threadId === threadId && item.turnId === turnId)?.clientMessageId;
+        if (!id?.startsWith('["canvas-image-output",')) return null;
+        try {
+            const [, projectId, nodeId] = JSON.parse(id);
+            if (typeof projectId === "string" && typeof nodeId === "string") return { projectId, nodeId };
+        } catch { /* Ignore malformed message IDs. */ }
+        return null;
+    };
+
+    const finishCanvasImage = (output: { projectId: string; nodeId: string }, metadata: NonNullable<Extract<CanvasAgentOp, { type: "update_node" }>["metadata"]>) => {
+        const context = canvasContextRef.current;
+        if (context?.snapshot.projectId !== output.projectId || !context.snapshot.nodes.some(node => node.id === output.nodeId && node.metadata?.status === "loading")) return;
+        const title = context.snapshot.nodes.find(node => node.id === output.nodeId)?.title || "Codex 成图";
+        const sourceId = context.snapshot.connections.find(edge => edge.toNodeId === output.nodeId)?.fromNodeId;
+        const result = context.applyOps([
+            { type: "update_node", id: output.nodeId, metadata, ...(metadata.naturalWidth && metadata.naturalHeight ? { patch: { ...fitNodeSize(metadata.naturalWidth, metadata.naturalHeight), title: `${title} · ${metadata.naturalWidth} × ${metadata.naturalHeight}` } } : {}) },
+            ...(sourceId ? [{ type: "update_node" as const, id: sourceId, metadata: { status: metadata.status, errorDetails: metadata.errorDetails } }] : []),
+        ]);
+        canvasContextRef.current = { ...context, snapshot: result };
+        void postState(endpoint, token, clientIdRef.current, result);
+    };
+
     const handleAgentEvent = async (event: AgentEventPayload) => {
         if (event.type === "usage.updated") setAgentState({ tokenUsage: eventUsage(event) });
         const log = event.replayed ? null : formatAgentEventLog(event);
@@ -1229,6 +1254,17 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
             return;
         }
         if (!event.replayed && event.type === "item.completed" && event.item?.type === "image_generation" && event.item.id && event.sourceClientId === clientIdRef.current) {
+            const output = canvasImageOutput(event);
+            if (output) {
+                try {
+                    const [image] = await importGeneratedImages(endpoint, token, event.item);
+                    if (image) finishCanvasImage(output, imageMetadata(image.upload));
+                } catch (error) {
+                    finishCanvasImage(output, { status: "error", errorDetails: error instanceof Error ? error.message : "无法导入 Codex 成图。" });
+                }
+                if (activity) upsertEventActivity(event, activity);
+                return;
+            }
             const generated = await importGeneratedImages(endpoint, token, event.item);
             if (generated.length) {
                 const context = canvasContextRef.current;
@@ -1257,6 +1293,8 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
             return;
         }
         if (event.type === "turn.completed") {
+            const output = canvasImageOutput(event);
+            if (output) finishCanvasImage(output, { status: "error", errorDetails: event.error?.message || "Codex 对话已结束，未返回可导入的图片。" });
             const scope = eventScope(event);
             if (scope.turnId) {
                 finishPlanActivity(event);
@@ -1554,6 +1592,7 @@ async function importGeneratedImages(endpoint: string, token: string, item: Agen
 }
 
 function generatedImageSources(value: unknown, result = new Set<string>()) {
+    if (value && typeof value === "object" && "savedPath" in value && typeof value.savedPath === "string" && /^[A-Za-z]:[\\/].+[\\/]generated_images[\\/].+\.(png|webp|jpe?g)$/i.test(value.savedPath)) result.add(value.savedPath);
     if (typeof value === "string") {
         if (value.startsWith("data:image/") || (/^\/.+\.(?:avif|gif|jpe?g|png|webp)$/i.test(value) && !value.includes("\n"))) result.add(value);
         return result;

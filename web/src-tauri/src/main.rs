@@ -16,6 +16,7 @@ use std::{
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
+mod waifu2x;
 
 #[tauri::command]
 fn save_download(app: tauri::AppHandle, filename: String, bytes: Vec<u8>) -> Result<bool, String> {
@@ -454,6 +455,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
+            waifu2x::waifu2x_online,
             save_download,
             begin_export_download,
             choose_canvas_library_directory,

@@ -1,6 +1,6 @@
 {
   "name": "infinite-canvas-robin-agent",
-    "version": "0.15.6",
+    "version": "0.15.8",
   "private": true,
   "files": [
     "canvas-agent/dist",

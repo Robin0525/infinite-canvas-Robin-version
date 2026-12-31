@@ -1,4 +1,5 @@
 export const APP_VERSION = __APP_VERSION__ || "dev";
+export const DEV_TEST_BUILD = import.meta.env.VITE_DEV_TEST_BUILD === "1";
 
 export const DOCS_URL = import.meta.env.VITE_DOC_URL || "https://docs.canvas.best";
 

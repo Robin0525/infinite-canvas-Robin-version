@@ -57,6 +57,19 @@ export type CanvasNodeMetadata = {
     errorDetails?: string;
     fontSize?: number;
     generationMode?: CanvasGenerationMode;
+    imageGenerationProvider?: "api" | "codex";
+    codexImage?: {
+        model?: string;
+        ratio?: string;
+        targetPixels?: string;
+        detail?: "standard" | "detailed";
+        conversation?: "current" | "new" | "existing";
+        existingThreadId?: string;
+        lastThreadId?: string;
+        referenceRoles?: Record<string, string>;
+        inputOrder?: string[];
+        inputGroups?: Record<string, number>;
+    };
     generationType?: CanvasImageGenerationType;
     model?: string;
     reasoningEffort?: "auto" | "low" | "medium" | "high" | "xhigh";

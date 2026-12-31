@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { invoke } from "@tauri-apps/api/core";
 import { Group, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -59,6 +60,8 @@ import { AssetPickerModal, type InsertAssetPayload } from "@/components/canvas/a
 import { CanvasSidePanel } from "@/components/canvas/canvas-side-panel";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { useAgentStore } from "@/stores/use-agent-store";
+import { sendCanvasImageTask, waitCanvasImageTask } from "@/services/api/canvas-codex-generation";
+import { buildCodexTask, planCodexImageAttachments } from "@/lib/canvas/canvas-codex-task";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useAgentBridge } from "@/pages/canvas/hooks/use-agent-bridge";
 import { connectionIntersectsView, indexCanvasNodes, sameGenerationNodes } from "@/lib/canvas/canvas-graph-index";
@@ -270,6 +273,9 @@ function InfiniteCanvasPage() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const projectId = params.id || "";
+    const currentProjectId = useRef(projectId);
+    currentProjectId.current = projectId;
+    const onlineUpscalePending = useRef(false);
     const localAgentConnected = useAgentStore((state) => state.connected);
     const localAgentActivity = useAgentStore((state) => state.activity);
     const localAgentEnabled = useAgentStore((state) => state.enabled);
@@ -2353,18 +2359,25 @@ function InfiniteCanvasPage() {
         [effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, projectId, startGenerationRequest, t],
     );
 
-    const upscaleImageNode = useCallback(async (node: CanvasNodeData, params: CanvasImageUpscaleParams) => {
+    const upscaleImageNode = useCallback(async (node: CanvasNodeData, params: CanvasImageUpscaleParams, online = false) => {
         if (!node.metadata?.content) return;
+        if (online && onlineUpscalePending.current) return void message.info("waifu2x 工具窗口已打开。");
         setUpscaleNodeId(null);
-        const upscaled = await upscaleDataUrl(node.metadata.content, params);
+        if (online) onlineUpscalePending.current = true;
+        try {
+        const prepared = await upscaleDataUrl(node.metadata.content, params);
+        const upscaled = online ? await invoke<string | null>("waifu2x_online", { image: prepared }) : prepared;
+        if (!upscaled || currentProjectId.current !== projectId) return;
         const image = await uploadImage(upscaled);
+        const source = nodesRef.current.find((item) => item.id === node.id);
+        if (!source || currentProjectId.current !== projectId) return;
         const size = fitNodeSize(image.width, image.height);
         const childId = nanoid();
         const child: CanvasNodeData = {
             id: childId,
             type: CanvasNodeType.Image,
-            title: "Upscaled Image",
-            position: { x: node.position.x + node.width + 96, y: node.position.y },
+            title: online ? `waifu2x · ${image.width}×${image.height}` : "Upscaled Image",
+            position: { x: source.position.x + source.width + 96, y: source.position.y },
             width: size.width,
             height: size.height,
             metadata: {
@@ -2376,7 +2389,12 @@ function InfiniteCanvasPage() {
         setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
         setSelectedNodeIds(new Set([childId]));
         setDialogNodeId(childId);
-    }, []);
+        } catch (error) {
+            message.error(String(error));
+        } finally {
+            if (online) onlineUpscalePending.current = false;
+        }
+    }, [message, projectId]);
 
     const generateAngleNode = useCallback(
         async (node: CanvasNodeData, params: CanvasImageAngleParams) => {
@@ -2673,10 +2691,54 @@ function InfiniteCanvasPage() {
     }, []);
 
     const handleGenerateNode = useCallback(
-        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => {
+        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, retryOutputId?: string) => {
             if (generationRequestsRef.current.has(nodeId)) return;
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
+            if (mode === "image" && sourceNode?.metadata?.imageGenerationProvider === "codex") {
+                if (connectionsRef.current.some(edge => edge.fromNodeId === nodeId && nodesRef.current.some(node => node.id === edge.toNodeId && node.metadata?.imageGenerationProvider === "codex" && node.metadata?.status === NODE_STATUS_LOADING))) return;
+                const settings = sourceNode.metadata.codexImage;
+                let task;
+                try {
+                    task = buildCodexTask(sourceNode, nodesRef.current, connectionsRef.current, prompt);
+                    planCodexImageAttachments(task);
+                } catch (error) {
+                    message.error(error instanceof Error ? error.message : String(error));
+                    return;
+                }
+                const controller = startGenerationRequest(nodeId, nodeId, nodeId);
+                const outputId = retryOutputId || nanoid();
+                const size = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+                const position = nextGeneratedRowPosition(sourceNode, nodesRef.current, connectionsRef.current, CanvasNodeType.Image, size.height);
+                const metadata = { status: NODE_STATUS_LOADING, imageGenerationProvider: "codex" as const, prompt: task.context.prompt, errorDetails: undefined };
+                if (retryOutputId) {
+                    setNodes(prev => prev.map(node => node.id === outputId ? { ...node, metadata: { ...node.metadata, ...metadata } } : node));
+                } else {
+                    setNodes(prev => [...prev, {
+                        id: outputId, type: CanvasNodeType.Image, title: sourceNode.title || "Codex 生图",
+                        position, width: size.width, height: size.height, metadata,
+                    }]);
+                    setConnections(prev => [...prev, { id: nanoid(), fromNodeId: nodeId, toNodeId: outputId }]);
+                }
+                try {
+                    const threadId = await sendCanvasImageTask(projectId, outputId, task, settings, controller.signal);
+                    setNodes(prev => prev.map(node => {
+                        if (node.id !== nodeId) return node;
+                        const codexImage = node.metadata?.codexImage;
+                        const resetConversation = settings?.conversation === "new" && codexImage?.conversation === "new";
+                        return { ...node, metadata: { ...node.metadata, codexImage: { ...codexImage, lastThreadId: threadId, ...(resetConversation ? { conversation: "current" as const } : {}) } } };
+                    }));
+                    updateGenerationProgress(nodeId, controller, { stage: "wait", completed: 0, total: 1 });
+                    await waitCanvasImageTask(threadId, controller.signal);
+                } catch (error) {
+                    const errorDetails = error instanceof Error ? error.message : "Codex 生图提交失败";
+                    setNodes(prev => prev.map(node => node.id === outputId || node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails } } : node));
+                    message.error(errorDetails);
+                } finally {
+                    finishGenerationRequest(nodeId, controller);
+                }
+                return;
+            }
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
                 return;
@@ -3293,6 +3355,14 @@ function InfiniteCanvasPage() {
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData) => {
             const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
+            if (node.metadata?.imageGenerationProvider === "codex") {
+                if (sourceNode.type !== CanvasNodeType.Config || sourceNode.metadata?.imageGenerationProvider !== "codex") {
+                    message.warning("请从上游生成配置重新发起 Codex 生图。");
+                    return;
+                }
+                await handleGenerateNode(sourceNode.id, "image", sourceNode.metadata.composerContent ?? sourceNode.metadata.prompt ?? "", node.id);
+                return;
+            }
             const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const savedImageMetadata = node.type === CanvasNodeType.Image ? { ...batchRoot?.metadata, ...node.metadata } : undefined;
             const hasSavedImageMetadata = Boolean(savedImageMetadata?.generationType);
@@ -3427,7 +3497,7 @@ function InfiniteCanvasPage() {
                 finishGenerationRequest(node.id, controller);
             }
         },
-        [effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, projectId, startGenerationRequest, t],
+        [effectiveConfig, finishGenerationRequest, handleGenerateNode, isAiConfigReady, message, openConfigDialog, projectId, startGenerationRequest, t],
     );
 
     const generateImageFromTextNode = useCallback(
@@ -3877,7 +3947,7 @@ function InfiniteCanvasPage() {
                 {splitNode?.metadata?.content ? <CanvasNodeSplitDialog dataUrl={splitNode.metadata.content} open={Boolean(splitNode)} onClose={() => setSplitNodeId(null)} onConfirm={(params) => void splitImageNode(splitNode!, params)} /> : null}
 
                 {upscaleNode?.metadata?.content ? (
-                    <CanvasNodeUpscaleDialog dataUrl={upscaleNode.metadata.content} open={Boolean(upscaleNode)} onClose={() => setUpscaleNodeId(null)} onConfirm={(params) => void upscaleImageNode(upscaleNode!, params)} />
+                    <CanvasNodeUpscaleDialog dataUrl={upscaleNode.metadata.content} open={Boolean(upscaleNode)} onClose={() => setUpscaleNodeId(null)} onConfirm={(params) => void upscaleImageNode(upscaleNode, params)} onOnline={(sourceLongEdge) => void upscaleImageNode(upscaleNode, { targetLongEdge: Math.min(1500, sourceLongEdge), algorithm: "high" }, true)} />
                 ) : null}
 
                 <Modal title={t("canvas.projectPage.superResolve")} open={Boolean(superResolveNode?.metadata?.content)} centered footer={null} onCancel={() => setSuperResolveNodeId(null)}>

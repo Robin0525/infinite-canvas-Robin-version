@@ -4,7 +4,7 @@ import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 
 import { runClaudeTurn } from "../agent/claude.js";
-import { archiveCodexThread, CodexSkillLookupError, configureCodexSkill, generateCodexSkillDraft, interruptCodexTurn, isRecoverableThreadError, listCodexModels, listCodexSkills, listCodexThreads, readCodexThread, resolveCodexApproval, resolveCodexSkill, resumeCodexThread, runCodexTurn, startCodexThread, summarizeCodexThread } from "../agent/codex.js";
+import { archiveCodexThread, CodexSkillLookupError, configureCodexSkill, generateCodexSkillDraft, inspectCodexThread, interruptCodexTurn, isRecoverableThreadError, listCodexModels, listCodexSkills, listCodexThreads, readCodexThread, resolveCodexApproval, resolveCodexSkill, resumeCodexThread, runCodexTurn, startCodexThread, summarizeCodexThread } from "../agent/codex.js";
 import type { CodexReasoningEffort, CodexSkillSelector } from "../agent/codex-protocol.js";
 import { messageMetadataStore } from "../agent/message-metadata.js";
 import type { AgentAttachment, AgentPermissionMode } from "../agent/types.js";
@@ -88,11 +88,12 @@ export function startHttpServer() {
         return prepared;
     };
     /** 恢复已有线程并等待完整 MCP 清单，供启动恢复和手动切换共用。 */
-    const prepareExistingThread = async (threadId: string, clientId = "", permission: AgentPermissionMode = "request") => {
+    const prepareExistingThread = async (threadId: string, clientId = "", permission: AgentPermissionMode = "request", explicitLink = false) => {
         const workspace = ensureSiteWorkspace(config);
+        const cwd = explicitLink || workspace.activeThreadId === threadId ? undefined : workspace.workspacePath;
         session.beginConversation({ conversationId: threadId, threadId, sourceClientId: clientId || undefined });
         emit("agent_bootstrap", { type: "codex.preparing", threadId, sourceClientId: clientId || undefined });
-        const result = await resumeCodexThread(emit, threadId, workspace.workspacePath, permission, true);
+        const result = await resumeCodexThread(emit, threadId, cwd, permission, true);
         session.completeConversationPreparation(threadId);
         return result;
     };
@@ -262,7 +263,11 @@ export function startHttpServer() {
     app.get("/agent/codex/threads/:threadId", route(async (req, res) => {
         const workspace = ensureSiteWorkspace(config);
         const threadId = routeParam(req.params.threadId);
-        res.json({ ok: true, workspace, conversation: session.conversationStateSnapshot, ...(await readCodexThread(emit, threadId, workspace.workspacePath)) });
+        const cwd = workspace.activeThreadId === threadId ? undefined : workspace.workspacePath;
+        res.json({ ok: true, workspace, conversation: session.conversationStateSnapshot, ...(await readCodexThread(emit, threadId, cwd)) });
+    }));
+    app.get("/agent/codex/threads/:threadId/inspect", route(async (req, res) => {
+        res.json({ ok: true, thread: await inspectCodexThread(emit, routeParam(req.params.threadId)) });
     }));
     app.post("/agent/codex/history/ack", (req, res) => {
         const threadId = String(req.body?.threadId || "");
@@ -273,8 +278,13 @@ export function startHttpServer() {
     app.post("/agent/codex/threads/:threadId/resume", codexMutation(async (req, res) => {
         const threadId = routeParam(req.params.threadId);
         const clientId = String(req.body?.clientId || "");
+        const explicitLink = req.body?.explicitLink === true;
+        if (explicitLink) {
+            if (!session.hasClient(clientId)) return res.status(409).json({ ok: false, error: "请先连接 Canvas Agent 再打开指定会话。" });
+            await inspectCodexThread(emit, threadId);
+        }
         try {
-            const result = await prepareExistingThread(threadId, clientId, permissionMode(req.body?.permissionMode));
+            const result = await prepareExistingThread(threadId, clientId, permissionMode(req.body?.permissionMode), explicitLink);
             const nextWorkspace = setActiveThread(threadId, { sourceClientId: clientId }, true);
             res.json({ ok: true, workspace: nextWorkspace, conversation: session.conversationStateSnapshot, ...result });
         } catch (error) {
@@ -342,7 +352,8 @@ export function startHttpServer() {
             };
             void runCodexTurn(withAttachmentContext(prompt, attachmentRefs), lifecycleEmit, attachments, {
                 threadId,
-                cwd: workspace.workspacePath,
+                cwd: req.body?.requireThread === true ? undefined : workspace.workspacePath,
+                requireThread: req.body?.requireThread === true,
                 permissionMode: permissionMode(req.body?.permissionMode),
                 model,
                 effort,

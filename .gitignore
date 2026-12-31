@@ -15,3 +15,7 @@ web/public/plugins
 plugins/canvas/*/dist
 plugins/canvas/*/node_modules
 web/public/plugins
+# Local browser verification artifacts
+.playwright-cli/
+web/.playwright-cli/
+output/playwright/

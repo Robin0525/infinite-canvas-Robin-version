@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Modal, Segmented } from "antd";
 import { ImagePlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { isTauri } from "@tauri-apps/api/core";
 
 import { readImageMeta } from "@/lib/image-utils";
 import { MAX_UPSCALE_LONG_EDGE, resolveUpscaleSize, type ImageUpscaleAlgorithm, type ImageUpscaleParams } from "@/lib/canvas/canvas-image-data";
@@ -21,7 +22,7 @@ const defaultParams: CanvasImageUpscaleParams = {
     algorithm: "high",
 };
 
-export function CanvasNodeUpscaleDialog({ dataUrl, open, onClose, onConfirm }: { dataUrl: string; open: boolean; onClose: () => void; onConfirm: (params: CanvasImageUpscaleParams) => void }) {
+export function CanvasNodeUpscaleDialog({ dataUrl, open, onClose, onConfirm, onOnline }: { dataUrl: string; open: boolean; onClose: () => void; onConfirm: (params: CanvasImageUpscaleParams) => void; onOnline: (sourceLongEdge: number) => void }) {
     const { t } = useTranslation();
     const [params, setParams] = useState<CanvasImageUpscaleParams>(defaultParams);
     const [image, setImage] = useState<{ width: number; height: number } | null>(null);
@@ -99,7 +100,9 @@ export function CanvasNodeUpscaleDialog({ dataUrl, open, onClose, onConfirm }: {
                         </div>
                     </div>
                 </div>
-                <div className="flex justify-end">
+                {isTauri() && <p className="text-xs opacity-70">在线放大会将图片上传至 waifu2x 官网。请在工具窗口完成人工验证和转换，再点击「下载」导回画布。{sourceLongEdge > 1500 && " 官网限制长边 1500 像素，在线提交前会等比缩小。"}</p>}
+                <div className="flex justify-end gap-2">
+                    {isTauri() && <Button size="large" disabled={!image} onClick={() => onOnline(sourceLongEdge)}>{sourceLongEdge > 1500 ? "缩小后用 waifu2x 在线放大" : "waifu2x 在线放大"}</Button>}
                     <Button type="primary" size="large" icon={<ImagePlus className="size-4" />} disabled={!canUpscale} onClick={() => onConfirm(params)}>
                         {t("canvas.editors.upscale")}
                     </Button>
