@@ -50,7 +50,7 @@ export function AgentConnectView({
         : `git clone ${ROBIN_REPOSITORY}.git; cd infinite-canvas-Robin-version; codex plugin marketplace add "$PWD"; codex plugin add infinite-canvas@infinite-canvas-local`;
     const steps = [
         { title: t("agent.connect.pluginTitle"), text: t("agent.connect.pluginText", { repository: ROBIN_REPOSITORY }), command: pluginCommand },
-        { title: t("agent.connect.directTitle"), text: t("agent.connect.directText"), command: "npx -y github:Robin0525/infinite-canvas-Robin-version#v0.15.8-agent.1" },
+        { title: t("agent.connect.directTitle"), text: t("agent.connect.directText"), command: "npx -y github:Robin0525/infinite-canvas-Robin-version#v0.15.8-agent.2" },
     ];
     const statusText = connectError ? t("agent.status.failed") : connected ? activity : enabled ? t("agent.status.connecting") : t("agent.status.disconnected");
     const statusColor = connectError ? "#dc2626" : connected ? "#16a34a" : enabled ? "#d97706" : theme.node.muted;

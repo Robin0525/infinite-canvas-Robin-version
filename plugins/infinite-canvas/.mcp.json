@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "github:Robin0525/infinite-canvas-Robin-version#v0.15.8-agent.1",
+        "github:Robin0525/infinite-canvas-Robin-version#v0.15.8-agent.2",
         "mcp"
       ],
       "startup_timeout_sec": 20,

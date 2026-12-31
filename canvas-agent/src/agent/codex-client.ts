@@ -70,6 +70,9 @@ export class CodexAppClient {
     /** 启动并初始化 Codex app-server。 */
     static async start(emit: AgentEmit, onExit: () => void) {
         const desktop = desktopCodexBin();
+        if (!desktop && process.env.INFINITE_CANVAS_MANAGED_BUILD) {
+            throw new Error("未找到桌面 Codex。请安装并登录桌面 Codex，再重新检查连接。");
+        }
         const executable = desktop || process.execPath;
         Object.assign(codexRuntime, { source: desktop ? "desktop" : "bundled", executable: desktop || codexBin(), cacheError: "" });
         logger.info("Starting Codex app-server", { executable, source: desktop ? "desktop" : "bundled" });

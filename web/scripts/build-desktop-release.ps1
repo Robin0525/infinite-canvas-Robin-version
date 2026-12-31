@@ -48,11 +48,11 @@ try {
     [IO.File]::WriteAllText((Join-Path $runtime 'build-id'), $buildId)
     Push-Location $runtime
     try {
-        npm ci --omit=dev --no-audit --no-fund
+        npm ci --omit=dev --omit=optional --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { throw 'Canvas Agent runtime dependency installation failed.' }
     } finally { Pop-Location }
     $archive = Join-Path $staging 'canvas-agent-runtime.zip'
-    & (Join-Path $env:SystemRoot 'System32\tar.exe') -a -cf $archive -C $runtime .
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') --exclude './node_modules/@openai/codex' -a -cf $archive -C $runtime .
     if ($LASTEXITCODE -ne 0) { throw 'Canvas Agent archive creation failed.' }
     $overridePath = Join-Path $staging 'release.json'
     $resourcePaths = @{}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [优化] Windows 正式安装包保留 Node.js 和 Canvas Agent，Codex 功能使用本机已安装的桌面 Codex，缺失时提示安装。
+
 - [修复] Windows 正式安装包随附 Canvas Agent 和运行时，连接时检查版本并自动避开旧服务占用的端口。设置页提供模型、MCP 和插件诊断与更新入口。
 
 ## v0.15.8

@@ -1460,7 +1460,7 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
                         <div className="space-y-2 rounded-lg border p-3 text-xs">
                             <div>应用 {APP_VERSION}{desktopAgentStatus?.runtime && ` · Agent ${desktopAgentStatus.runtime.version} · 协议 ${desktopAgentStatus.runtime.protocolVersion}`}</div>
                             {desktopAgentStatus?.url && <div>{desktopAgentStatus.url} · {desktopAgentStatus.mcp && desktopAgentStatus.modelCount ? "模型与 MCP 可用" : "请检查模型或 MCP"}</div>}
-                            {desktopAgentStatus?.runtime?.codex && <div className="break-all">{desktopAgentStatus.codexVersion || desktopAgentStatus.runtime.codex.source} · {desktopAgentStatus.runtime.codex.executable}</div>}
+                            {desktopAgentStatus?.runtime?.codex?.executable && <div className="break-all">{desktopAgentStatus.codexVersion || desktopAgentStatus.runtime.codex.source} · {desktopAgentStatus.runtime.codex.executable}</div>}
                             {desktopAgentStatus?.modelError && <div role="status">{desktopAgentStatus.modelError}</div>}
                             {desktopAgentStatus?.runtime?.codex?.cacheError && <div role="status" className="break-all">Codex 模型缓存格式异常。优先检查桌面 Codex 版本，再刷新模型。{desktopAgentStatus.runtime.codex.cacheError}</div>}
                             <div className="flex flex-wrap gap-2">

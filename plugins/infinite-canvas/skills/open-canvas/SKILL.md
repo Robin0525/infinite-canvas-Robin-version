@@ -12,7 +12,7 @@ description: 打开 Infinite Canvas Robin Version Windows 桌面画布，并自�
 1. 通过 Robin Version GitHub 主仓库启动最新版 Canvas Agent，并保持运行：
 
 ```powershell
-npx -y github:Robin0525/infinite-canvas-Robin-version#v0.15.8-agent.1
+npx -y github:Robin0525/infinite-canvas-Robin-version#v0.15.8-agent.2
 ```
 
 2. 从启动输出取得 `Local URL` 和 `Connect token`。
